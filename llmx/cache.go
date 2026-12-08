@@ -119,14 +119,17 @@ type chatCacheEntry struct {
 // completion. encoding/json sorts map keys, so schemas built from maps
 // marshal deterministically.
 type chatKey struct {
-	Namespace           string  `json:"namespace"`
-	Seed                int     `json:"seed"`
-	Temperature         float64 `json:"temperature"`
-	MaxCompletionTokens *int    `json:"max_completion_tokens,omitempty"`
-	ResponseFormat      string  `json:"response_format,omitempty"`
-	SchemaName          string  `json:"schema_name,omitempty"`
-	SchemaDescription   string  `json:"schema_description,omitempty"`
-	Schema              any     `json:"schema,omitempty"`
+	Namespace string `json:"namespace"`
+	Seed      int    `json:"seed"`
+	// Temperature is null when the caller set none: the provider then sends
+	// no temperature (genai >= v0.40), a request other than the former
+	// implicit 0.6. A set value keys as before.
+	Temperature         *float64 `json:"temperature"`
+	MaxCompletionTokens *int     `json:"max_completion_tokens,omitempty"`
+	ResponseFormat      string   `json:"response_format,omitempty"`
+	SchemaName          string   `json:"schema_name,omitempty"`
+	SchemaDescription   string   `json:"schema_description,omitempty"`
+	Schema              any      `json:"schema,omitempty"`
 	// Reasoning changes the answer: two calls that differ only by it must
 	// not share an entry. Absent, it leaves the keys written before it.
 	Reasoning *llm.ReasoningOptions `json:"reasoning,omitempty"`
