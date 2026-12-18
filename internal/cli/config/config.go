@@ -217,6 +217,12 @@ type PostgresIndexConfig struct {
 	// TextSearchConfig is the regconfig used when language detection is
 	// inconclusive; empty defers to the library default ("simple").
 	TextSearchConfig string `yaml:"text_search_config"`
+	// FulltextWeight and VectorWeight weight the index's two legs in its
+	// internal fusion. Unset, both are 1 (the unweighted fusion); only their
+	// ratio matters, and 0 skips a leg. Weight above weighs the whole index
+	// against the other indexers of the pipeline, not the legs.
+	FulltextWeight *float64 `yaml:"fulltext_weight"`
+	VectorWeight   *float64 `yaml:"vector_weight"`
 }
 
 type FulltextIndexConfig struct {
@@ -782,6 +788,13 @@ func (c *Config) Validate() error {
 		}
 		if !looksLikePostgresDSN(dsn) {
 			return errors.New("index.postgres.dsn must be a postgres connection string (postgres://...)")
+		}
+		ft, vec := c.Index.Postgres.FulltextWeight, c.Index.Postgres.VectorWeight
+		if (ft != nil && *ft < 0) || (vec != nil && *vec < 0) {
+			return errors.New("index.postgres.fulltext_weight and vector_weight must not be negative")
+		}
+		if ft != nil && vec != nil && *ft == 0 && *vec == 0 {
+			return errors.New("index.postgres.fulltext_weight and vector_weight cannot both be 0")
 		}
 	default:
 		return errors.Errorf("unknown index driver %q (expected \"local\" or \"postgres\")", c.Index.Driver)

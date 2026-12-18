@@ -22,6 +22,28 @@ codex, err := amoxtli.New(ctx,
 
 Voir [`example/postgres`](../example/postgres/main.go) pour un exemple complet et exécutable.
 
+## Poids des deux jambes
+
+La fusion RRF interne donne par défaut le même poids aux deux jambes : un chunk classé au rang r par une jambe reçoit 1 / (60 + r). `WithLegWeights` pondère chaque jambe :
+
+```go
+pg := postgres.NewIndex(pool, llmClient, postgres.WithLegWeights(0.3, 0.7)) // plein-texte, vecteur
+```
+
+Seul le rapport entre les deux poids change l'ordre : 0,5 / 0,5 classe comme 1 / 1. Un poids nul saute la jambe (et, pour la jambe vectorielle, l'appel d'embeddings) ; sans jambe vectorielle, la jambe plein-texte tourne toujours. Une fusion égale laisse la jambe la plus faible faire reculer les chunks que l'autre classe en tête : quand le modèle d'embeddings est le plus fort, un poids vers 0,3 / 0,7 récupère l'essentiel de cette perte. Le bon rapport dépend du corpus et du modèle : il se mesure sur des questions dont on connaît la réponse.
+
+En CLI :
+
+```yaml
+index:
+  driver: postgres
+  postgres:
+    fulltext_weight: 0.3
+    vector_weight: 0.7
+```
+
+`index.postgres.weight` reste le poids de l'index entier face aux autres indexeurs du pipeline, pas celui des jambes.
+
 ## Table `blobs` (images)
 
 Quand le stockage des images est actif (`images.store: database`, ou `auto` avec un magasin PostgreSQL), `blob/gorm` crée une table `blobs` dans la **même base** — une seule connexion, un seul serveur à sauvegarder :

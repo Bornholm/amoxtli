@@ -8,6 +8,10 @@
 /completions/
 # Stray CLI binary from `go build ./cmd/amoxtli` at the repo root.
 /amoxtli
+/amoxtli.exe
+# Core dumps and repomix dumps.
+/core.*
+/repomix-output.*
 .DS_Store
 /.eval-data/
 /.eval-venv/
@@ -26,3 +30,8 @@ docs/*.pdf
 /.amoxtli
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+.playwright/
+# Local Claude Code settings.
+.claude
+.conclave.yaml
