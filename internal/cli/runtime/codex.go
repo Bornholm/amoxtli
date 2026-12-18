@@ -273,6 +273,17 @@ func (rt *Runtime) openPostgresIndexer(ctx context.Context, cfg *config.Config, 
 		pgOpts = append(pgOpts, postgresIndex.WithTextSearchConfig(cfg.Index.Postgres.TextSearchConfig))
 	}
 
+	if ft, vec := cfg.Index.Postgres.FulltextWeight, cfg.Index.Postgres.VectorWeight; ft != nil || vec != nil {
+		ftWeight, vecWeight := 1.0, 1.0
+		if ft != nil {
+			ftWeight = *ft
+		}
+		if vec != nil {
+			vecWeight = *vec
+		}
+		pgOpts = append(pgOpts, postgresIndex.WithLegWeights(ftWeight, vecWeight))
+	}
+
 	weight := cfg.Index.Postgres.Weight
 	if weight == 0 {
 		weight = 1.0
