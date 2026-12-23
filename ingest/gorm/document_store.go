@@ -518,7 +518,7 @@ func (s *Store) GetSectionByID(ctx context.Context, id model.SectionID) (model.S
 		return nil, errors.WithStack(err)
 	}
 
-	return &wrappedSection{&section}, nil
+	return &wrappedSection{s: &section, d: section.Document}, nil
 }
 
 // GetSectionsByIDs implements ingest.Store.
@@ -547,7 +547,7 @@ func (s *Store) GetSectionsByIDs(ctx context.Context, ids []model.SectionID) (ma
 
 	result := make(map[model.SectionID]model.Section, len(sections))
 	for i := range sections {
-		result[model.SectionID(sections[i].ID)] = &wrappedSection{&sections[i]}
+		result[model.SectionID(sections[i].ID)] = &wrappedSection{s: &sections[i], d: sections[i].Document}
 	}
 
 	return result, nil
