@@ -110,6 +110,10 @@ func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, comm
 		sqlitevecIndex.EnsureVecWASM()
 	}
 
+	if cfg.Store.Driver != "postgres" || cfg.VectorEnabled() {
+		precompileSQLite(ctx)
+	}
+
 	store, err := openStore(ctx, ws, cfg)
 	if err != nil {
 		return nil, err

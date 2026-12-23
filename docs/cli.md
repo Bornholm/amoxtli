@@ -123,6 +123,18 @@ récemment utilisées jusqu'à tenir dans `llm.cache.max_size` octets (défaut
 prune [--max-age <durée>] [--max-size <octets>]` lance ce nettoyage tout de
 suite.
 
+### Cache de compilation SQLite
+
+SQLite est embarqué en WASM et compilé en code natif à l'ouverture, ce qui
+prend de 0,5 à plus d'une seconde selon la machine. Le résultat est conservé
+dans le répertoire de cache de l'utilisateur (`~/.cache/amoxtli/wasm` sous
+Linux, `$XDG_CACHE_HOME` respecté) et partagé par tous les espaces de travail : seule la première
+commande paie la compilation. Le répertoire peut être supprimé à tout moment.
+S'il est corrompu il est reconstruit, et s'il n'est pas utilisable la CLI
+compile SQLite à chaque démarrage. Il n'est pas placé dans `.amoxtli/` parce
+qu'il contient du code exécuté tel quel, qui ne doit pas pouvoir arriver avec
+un dépôt cloné.
+
 ### Convertisseurs de fichiers
 
 Sans convertisseur, seul le `.md` est indexable. La section `converter` en

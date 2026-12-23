@@ -46,6 +46,12 @@ embarque son propre build WASM de SQLite incluant l'extension sqlite-vec (voir
 `index/sqlitevec/internal/vec`). Il n'y a donc ni cgo, ni bibliothèque native à
 installer.
 
+La compilation de ce WASM domine le temps d'ouverture (de 0,5 à plus
+d'une seconde). La CLI la met en cache sur disque (voir [cli.md](cli.md)) ; une
+application qui embarque la bibliothèque peut faire de même en ajoutant un
+`wazero.CompilationCache` à `sqlite3.RuntimeConfig`, après `EnsureVecWASM` et
+avant la première connexion.
+
 ## Contraintes de versions (`ncruces/go-sqlite3` et `wazero`)
 
 Ce build WASM impose deux contraintes, déclarées dans le `go.mod` d'amoxtli et
