@@ -36,7 +36,7 @@ type Server struct {
 
 // New opens the workspace runtime and registers the MCP tools.
 func New(ctx context.Context, ws *workspace.Workspace, cfg *config.Config) (*Server, error) {
-	rt, err := runtime.Open(ctx, ws, cfg, "mcp")
+	rt, err := runtime.Open(ctx, ws, cfg, "mcp", runtime.WithLongRunning())
 	if err != nil {
 		return nil, err
 	}

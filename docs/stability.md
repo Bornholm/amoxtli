@@ -82,6 +82,15 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   ou deux (203 sections au lieu de 205 pour `le_horla.md`). `index/bleve` et
   `index/postgres` ignorent aussi une section dont le contenu n'est fait que de
   blancs, comme le faisait déjà `index/sqlitevec`.
+- **Quantization binaire de `index/sqlitevec`.** `WithCoarseQuantization` et la
+  clé `index.vector.coarse_quantization` sont acceptées mais n'ont plus d'effet,
+  et le champ `Options.CoarseQuantization` disparaît. La recherche passe toujours
+  par le scan direct, qui retrouve les résultats que cette option perdait (voir
+  [architecture.md](architecture.md)). Aucune réindexation n'est nécessaire.
+- **Mémoire de `index/sqlitevec`.** Les vecteurs parcourus restent en mémoire
+  entre les recherches, jusqu'à 64 Mio par index. `WithVectorCacheSize` règle
+  ce budget, une valeur négative le désactive. Les résultats et le format des
+  index ne changent pas.
 
 ## Contraintes de dépendances
 

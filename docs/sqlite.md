@@ -36,8 +36,15 @@ connexions de lecture (`WithReadPoolSize`), de sorte que les recherches
 concurrentes s'exécutent chacune sur sa connexion sous isolation snapshot WAL au
 lieu de se sérialiser. Les migrations de schéma et le contrôle d'identité
 modèle/dimension sont effectués à l'ouverture. Sur le fonctionnement interne de
-l'index (partition vec0 par collection, quantization binaire, poussée des
-filtres), voir [architecture.md](architecture.md).
+l'index (partition vec0 par collection, scan en Go, poussée des filtres), voir
+[architecture.md](architecture.md).
+
+Les vecteurs sont gardés en mémoire entre les recherches, dans la limite de
+`WithVectorCacheSize` (64 Mio par défaut, valeur négative pour désactiver).
+Comptez 4 octets par dimension et par chunk. Sur un serveur au-delà de 16 000
+chunks en 1024 dimensions, augmentez ce budget pour garder tout l'index en
+mémoire. Dans la CLI, la clé `index.vector.cache_size` (en octets) ne concerne
+que `amoxtli mcp` : les autres commandes ne gardent aucun vecteur en mémoire.
 
 ## Build WASM embarqué
 

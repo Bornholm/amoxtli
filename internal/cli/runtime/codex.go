@@ -47,6 +47,20 @@ type Runtime struct {
 	// cachePrune; empty when the cache is disabled.
 	cacheDir   string
 	cachePrune llmx.PruneOptions
+	// longRunning is set by WithLongRunning.
+	longRunning bool
+}
+
+// OptionFunc customizes Open.
+type OptionFunc func(rt *Runtime)
+
+// WithLongRunning tells that the process serves many searches, which makes it
+// worth keeping the vectors in memory between them. A one-shot command would
+// pay for that memory and exit before using it.
+func WithLongRunning() OptionFunc {
+	return func(rt *Runtime) {
+		rt.longRunning = true
+	}
 }
 
 // CachePruneInterval is how often Close prunes the LLM cache at most.
@@ -54,11 +68,14 @@ const CachePruneInterval = 24 * time.Hour
 
 // Open acquires the workspace lock and wires the configuration into a Codex.
 // command names the caller in the lock file for diagnostics.
-func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, command string) (_ *Runtime, err error) {
+func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, command string, funcs ...OptionFunc) (_ *Runtime, err error) {
 	// rt is the runtime under construction; on any error the deferred cleanup
 	// releases whatever it already holds. It must not be the named return value
 	// (returning nil on error would otherwise nil it out before cleanup).
 	rt := &Runtime{}
+	for _, fn := range funcs {
+		fn(rt)
+	}
 
 	// A client-server workspace (postgres store + index) has no exclusive
 	// on-disk state, so several processes may share it; the lock is only taken
@@ -289,6 +306,15 @@ func (rt *Runtime) openPostgresIndexer(ctx context.Context, cfg *config.Config, 
 	}}, nil
 }
 
+// vectorCacheSize returns the budget to give to sqlitevec.WithVectorCacheSize.
+func (rt *Runtime) vectorCacheSize(cfg *config.Config) int64 {
+	if !rt.longRunning {
+		return -1
+	}
+
+	return cfg.Index.Vector.CacheSize
+}
+
 // openLocalIndexers wires the file-based bleve full-text and sqlite-vec vector
 // indexes.
 func (rt *Runtime) openLocalIndexers(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, client llm.Client) ([]amoxtli.Indexer, error) {
@@ -322,8 +348,9 @@ func (rt *Runtime) openLocalIndexers(ctx context.Context, ws *workspace.Workspac
 		if cfg.Index.Vector.ReadPool > 0 {
 			vecOpts = append(vecOpts, sqlitevecIndex.WithReadPoolSize(cfg.Index.Vector.ReadPool))
 		}
+		vecOpts = append(vecOpts, sqlitevecIndex.WithVectorCacheSize(rt.vectorCacheSize(cfg)))
 		if cfg.Index.Vector.CoarseQuantization {
-			vecOpts = append(vecOpts, sqlitevecIndex.WithCoarseQuantization(true))
+			slog.WarnContext(ctx, "index.vector.coarse_quantization has no effect anymore and can be removed from the configuration")
 		}
 
 		// NewIndexAtPath owns a writer plus a read pool, so concurrent searches

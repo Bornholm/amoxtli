@@ -26,8 +26,10 @@ const DefaultVectorSize int = 768
 // starts empty and documents fill it as they are (re)indexed.
 const schemaVersion = "3"
 
-// supportsCoarse reports whether the vector dimension allows the binary
-// quantization column (sqlite-vec requires a multiple of 8).
+// supportsCoarse reports whether the schema has the embedding_coarse column,
+// which sqlite-vec only allows for dimensions multiple of 8. Nothing reads the
+// column anymore; it is still written because vec0 cannot drop a column, so
+// removing it means copying every vector of the existing indexes.
 func supportsCoarse(vectorSize int) bool {
 	return vectorSize%8 == 0
 }
@@ -78,8 +80,7 @@ func migrations() []string {
 //     collection as vec0 partition key so a filtered KNN scans only that
 //     collection's rows. Chunks without a collection use the ” partition.
 //     When the dimension is a multiple of 8 an embedding_coarse bit column
-//     stores the binary-quantized vector for the optional two-stage
-//     (Hamming then float re-scoring) search.
+//     stores the binary-quantized vector (unused, see supportsCoarse).
 func v2Statements(vectorSize int) []string {
 	vecColumns := fmt.Sprintf("embedding float[%d]", vectorSize)
 	if supportsCoarse(vectorSize) {

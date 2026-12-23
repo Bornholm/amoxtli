@@ -619,3 +619,13 @@ func TestLLMCachePruneLimits(t *testing.T) {
 		}
 	}
 }
+
+// Every configuration written by "amoxtli init" before the removal of the
+// option holds this key.
+func TestParseAcceptsRemovedCoarseQuantization(t *testing.T) {
+	for _, value := range []string{"true", "false"} {
+		if _, err := Parse("index:\n  vector:\n    coarse_quantization: "+value+"\n", func(string) (string, bool) { return "", false }); err != nil {
+			t.Errorf("coarse_quantization: %s: %+v", value, err)
+		}
+	}
+}

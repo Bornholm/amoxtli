@@ -77,31 +77,62 @@ func deleteDocumentMetadata(conn *sqlite3.Conn, source string) error {
 	return errors.WithStack(stmt.Exec())
 }
 
-// rowidPrefilter returns the SQL fragment restricting a KNN to the vector rows
-// of documents satisfying the filter, plus its bind arguments in order.
+// rowSet is a set of embeddings_vec2 rowids.
+type rowSet map[int64]struct{}
+
+func (s rowSet) has(id int64) bool {
+	_, exists := s[id]
+	return exists
+}
+
+// eligibleRows returns the vector rows of the documents satisfying the filter,
+// within a collection partition unless partition is allPartitions. It returns
+// nil without a filter.
 //
-// vec0 accepts a rowid IN (...) constraint alongside its MATCH/k constraint and
-// applies it *during* the scan. That is what makes this a real push-down: the k
-// nearest neighbours are picked among the eligible rows, so a selective filter
-// returns k results instead of decimating a top-k chosen without it.
-func rowidPrefilter(filter index.Filter) (string, []any, error) {
+// The scan only considers these rows, which is what makes this a real
+// push-down: the k nearest neighbours are picked among the eligible rows, so a
+// selective filter returns k results instead of decimating a top-k chosen
+// without it.
+func eligibleRows(conn *sqlite3.Conn, filter index.Filter, partition string) (rowSet, error) {
 	if len(filter) == 0 {
-		return "", nil, nil
+		return nil, nil
 	}
 
 	clause, args, err := buildFilterSQL(filter)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 
-	return `
-		AND v.rowid IN (
-			SELECT m.id
-			FROM embeddings_vec_map m
-			JOIN embeddings e ON e.id = m.embeddings_id
-			LEFT JOIN document_metadata dm ON dm.source = e.source
-			WHERE ` + clause + `
-		)`, args, nil
+	sql := `
+		SELECT m.id
+		FROM embeddings_vec_map m
+		JOIN embeddings e ON e.id = m.embeddings_id
+		LEFT JOIN document_metadata dm ON dm.source = e.source
+		WHERE (` + clause + `)`
+	if partition != allPartitions {
+		sql += " AND m.collection_id = ?"
+		args = append(args, partition)
+	}
+
+	stmt, _, err := conn.Prepare(sql)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	defer stmt.Close()
+
+	if _, err := bindArgs(stmt, 1, args); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	rows := rowSet{}
+	for stmt.Step() {
+		rows[stmt.ColumnInt64(0)] = struct{}{}
+	}
+	if err := stmt.Err(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return rows, nil
 }
 
 // buildFilterSQL translates a filter into a boolean SQL expression over

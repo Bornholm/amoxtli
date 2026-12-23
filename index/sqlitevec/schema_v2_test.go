@@ -105,9 +105,10 @@ func TestUnfilteredSearchDeduplicatesMultiCollectionChunks(t *testing.T) {
 	}
 }
 
-// TestCoarseQuantizationSearch checks the two-stage (Hamming + float
-// re-scoring) search returns the same top result as the direct scan.
-func TestCoarseQuantizationSearch(t *testing.T) {
+// TestSearchWithQuantizedColumn checks indexing and searching when the vector
+// size gives the schema its embedding_coarse column, and that the deprecated
+// option is accepted.
+func TestSearchWithQuantizedColumn(t *testing.T) {
 	ctx := context.Background()
 	dbFile := filepath.Join(t.TempDir(), "index.sqlite")
 
@@ -128,17 +129,17 @@ func TestCoarseQuantizationSearch(t *testing.T) {
 	indexDocInCollection(t, ctx, idx, "mem://alpha", "# Alpha\n\nThis section is about ALPHA topics.\n", "coll-a")
 	indexDocInCollection(t, ctx, idx, "mem://beta", "# Beta\n\nThis section is about BETA topics.\n", "coll-a")
 
-	// Filtered and unfiltered, both through the coarse path.
+	// Filtered and unfiltered.
 	for _, opts := range []index.SearchOptions{
 		{MaxResults: 5},
 		{MaxResults: 5, Collections: []model.CollectionID{"coll-a"}},
 	} {
 		results, err := idx.Search(ctx, "a question about ALPHA", opts)
 		if err != nil {
-			t.Fatalf("coarse search failed: %+v", errors.WithStack(err))
+			t.Fatalf("search failed: %+v", errors.WithStack(err))
 		}
 		if len(results) == 0 {
-			t.Fatal("coarse search returned no results")
+			t.Fatal("search returned no results")
 		}
 		if got := results[0].Source.String(); got != "mem://alpha" {
 			t.Errorf("results[0].Source = %s, want mem://alpha", got)
@@ -147,7 +148,7 @@ func TestCoarseQuantizationSearch(t *testing.T) {
 }
 
 // paddedKeywordClient is the keywordClient with vectors zero-padded to 8
-// dimensions (binary quantization requires a multiple of 8).
+// dimensions (the quantized column requires a multiple of 8).
 type paddedKeywordClient struct {
 	keywordClient
 }

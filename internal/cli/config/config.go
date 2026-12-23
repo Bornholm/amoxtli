@@ -243,10 +243,13 @@ type VectorIndexConfig struct {
 	// ReadPool is the number of dedicated read connections opened for
 	// concurrent searches (WAL). 0 defers to the library default (4).
 	ReadPool int `yaml:"read_pool"`
-	// CoarseQuantization enables the two-stage vector search: a fast KNN on
-	// binary-quantized vectors preselects candidates, re-scored with the full
-	// float vectors. Worthwhile on large corpora (100k+ chunks); requires a
-	// vector size divisible by 8. Off by default.
+	// CacheSize bounds, in bytes, the memory holding the vectors between the
+	// searches of a server ("amoxtli mcp"); the other commands keep none. 0
+	// defers to the library default (64 MiB), a negative value disables the
+	// cache.
+	CacheSize int64 `yaml:"cache_size"`
+	// CoarseQuantization has no effect anymore. The key stays accepted because
+	// "amoxtli init" used to write it, and unknown keys are rejected.
 	CoarseQuantization bool `yaml:"coarse_quantization"`
 }
 
