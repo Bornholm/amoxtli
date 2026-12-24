@@ -261,7 +261,8 @@ func slotUsed(validity []byte, slot int) bool {
 	return validity[slot/8]&(1<<(slot%8)) != 0
 }
 
-// usedRowIDs returns the rowids of the slots in use, in slot order.
+// usedRowIDs returns the rowids of the slots in use, in slot order. vec0 stores
+// them in little-endian order whatever the host, as WASM memory is.
 func usedRowIDs(validity, rowIDs []byte) []int64 {
 	ids := make([]int64, 0, len(rowIDs)/8)
 	for slot := range len(rowIDs) / 8 {

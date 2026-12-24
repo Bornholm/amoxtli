@@ -130,6 +130,9 @@ prend de 0,5 à plus d'une seconde selon la machine. Le résultat est conservé
 dans le répertoire de cache de l'utilisateur (`~/.cache/amoxtli/wasm` sous
 Linux, `$XDG_CACHE_HOME` respecté) et partagé par tous les espaces de travail : seule la première
 commande paie la compilation. Le répertoire peut être supprimé à tout moment.
+Une mise à jour d'amoxtli qui change la version de SQLite ou de wazero y ajoute
+une entrée d'environ 8 Mo sans retirer la précédente : le supprimer de temps en
+temps récupère cette place.
 S'il est corrompu il est reconstruit, et s'il n'est pas utilisable la CLI
 compile SQLite à chaque démarrage. Il n'est pas placé dans `.amoxtli/` parce
 qu'il contient du code exécuté tel quel, qui ne doit pas pouvoir arriver avec
