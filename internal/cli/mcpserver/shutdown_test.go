@@ -58,10 +58,13 @@ func TestServeHTTPDrainsRequests(t *testing.T) {
 	served := make(chan error, 1)
 	go func() { served <- serveHTTP(ctx, listener, handler) }()
 
+	stream := make(chan error, 1)
 	go func() {
-		if res, err := http.Get(url); err == nil {
-			_ = res.Body.Close()
+		res, err := http.Get(url)
+		if err == nil {
+			err = res.Body.Close()
 		}
+		stream <- err
 	}()
 
 	response := make(chan string, 1)
@@ -97,6 +100,9 @@ func TestServeHTTPDrainsRequests(t *testing.T) {
 	}
 	if body := await(t, response, "the response"); body != "done" {
 		t.Errorf("response = %q, want %q", body, "done")
+	}
+	if err := await(t, stream, "the end of the stream"); err != nil {
+		t.Errorf("the stream failed: %v", err)
 	}
 }
 
@@ -139,13 +145,22 @@ func TestServeHTTPDrainsRequestsOnListenerFailure(t *testing.T) {
 	served := make(chan error, 1)
 	go func() { served <- serveHTTP(context.Background(), listener, handler) }()
 
+	response := make(chan error, 1)
 	go func() {
-		if res, err := http.Post("http://"+tcp.Addr().String(), "text/plain", nil); err == nil {
-			_ = res.Body.Close()
+		res, err := http.Post("http://"+tcp.Addr().String(), "text/plain", nil)
+		if err == nil {
+			err = res.Body.Close()
 		}
+		response <- err
 	}()
 
-	await(t, started, "the request")
+	select {
+	case <-started:
+	case err := <-response:
+		t.Fatalf("the request did not reach the handler: %v", err)
+	case <-time.After(shutdownTimeout / 2):
+		t.Fatal("timed out waiting for the request")
+	}
 	close(listener.fail)
 
 	select {
@@ -155,6 +170,9 @@ func TestServeHTTPDrainsRequestsOnListenerFailure(t *testing.T) {
 	}
 	close(finish)
 
+	if err := await(t, response, "the response"); err != nil {
+		t.Errorf("the request failed: %v", err)
+	}
 	if err := await(t, served, "the shutdown"); !errors.Is(err, errListener) {
 		t.Errorf("error = %v, want the listener's", err)
 	}
