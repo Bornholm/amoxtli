@@ -90,12 +90,11 @@ func (s *Server) RunHTTP(ctx context.Context, addr string) error {
 	return serveHTTP(ctx, listener, handler)
 }
 
-// serveHTTP serves handler until the context is cancelled (e.g. SIGINT), then
-// waits for the in-flight requests, up to shutdownTimeout: the caller closes
-// the runtime they use right after.
+// serveHTTP serves handler until the context is cancelled (e.g. SIGINT) or the
+// listener fails. Either way it then waits for the in-flight requests, up to
+// shutdownTimeout: the caller closes the runtime they use right after.
 func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
 	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 
 	srv := &http.Server{Handler: endStreams(ctx, handler)}
 
@@ -111,12 +110,15 @@ func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler)
 		}
 	}()
 
-	if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	// Serve returns as soon as the shutdown starts, or without one when the
+	// listener fails.
+	err := srv.Serve(listener)
+	stop()
+	<-drained
+
+	if !errors.Is(err, http.ErrServerClosed) {
 		return errors.WithStack(err)
 	}
-
-	// Serve returns as soon as the shutdown starts.
-	<-drained
 
 	return nil
 }

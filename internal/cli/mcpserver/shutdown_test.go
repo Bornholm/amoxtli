@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/pkg/errors"
 )
 
 // TestServeHTTPDrainsRequests cancels the server while a client holds a stream
@@ -86,5 +88,68 @@ func TestServeHTTPDrainsRequests(t *testing.T) {
 	}
 	if body := <-response; body != "done" {
 		t.Errorf("response = %q, want %q", body, "done")
+	}
+}
+
+// failingListener accepts one connection, then fails once told to.
+type failingListener struct {
+	net.Listener
+	accepted atomic.Bool
+	fail     chan struct{}
+}
+
+var errListener = errors.New("listener failure")
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	if l.accepted.Swap(true) {
+		<-l.fail
+		return nil, errListener
+	}
+
+	return l.Listener.Accept()
+}
+
+// TestServeHTTPDrainsRequestsOnListenerFailure checks that a request survives
+// the failure of the listener.
+func TestServeHTTPDrainsRequestsOnListenerFailure(t *testing.T) {
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := &failingListener{Listener: tcp, fail: make(chan struct{})}
+
+	started, finish := make(chan struct{}), make(chan struct{})
+	var completed atomic.Bool
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-finish
+		completed.Store(true)
+	})
+
+	served := make(chan error, 1)
+	go func() { served <- serveHTTP(context.Background(), listener, handler) }()
+
+	go func() {
+		if res, err := http.Post("http://"+tcp.Addr().String(), "text/plain", nil); err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+
+	<-started
+	close(listener.fail)
+
+	select {
+	case <-served:
+		t.Fatal("the server returned before the end of a request")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(finish)
+
+	if err := <-served; !errors.Is(err, errListener) {
+		t.Errorf("error = %v, want the listener's", err)
+	}
+	if !completed.Load() {
+		t.Error("the server returned before the end of a request")
 	}
 }
