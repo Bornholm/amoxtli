@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ncruces/go-sqlite3"
 	"github.com/tetratelabs/wazero"
 )
 
@@ -56,7 +57,7 @@ func TestCachedRuntimeConfig(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "wasm")
 
 	for _, pass := range []string{"cold", "warm"} {
-		cfg, err := cachedRuntimeConfig(ctx, dir, nil, minimalWASM)
+		cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
 		if err != nil {
 			t.Fatalf("%s: %+v", pass, err)
 		}
@@ -73,7 +74,7 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "wasm")
 
-	if _, err := cachedRuntimeConfig(ctx, dir, nil, minimalWASM); err != nil {
+	if _, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
@@ -91,7 +92,7 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := cachedRuntimeConfig(ctx, dir, nil, minimalWASM)
+	cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
 	if err != nil {
 		t.Fatalf("%+v", err)
 	}
@@ -116,7 +117,7 @@ func TestCachedRuntimeConfigSurvivesReadOnlyCache(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "wasm")
 
-	if _, err := cachedRuntimeConfig(ctx, dir, nil, minimalWASM); err != nil {
+	if _, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
 		t.Fatalf("%+v", err)
 	}
 
@@ -135,7 +136,7 @@ func TestCachedRuntimeConfigSurvivesReadOnlyCache(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(versioned, 0o700) })
 
-	cfg, err := cachedRuntimeConfig(ctx, dir, nil, minimalWASM)
+	cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
 	if err != nil {
 		t.Fatalf("%+v", err)
 	}
@@ -149,7 +150,32 @@ func TestCachedRuntimeConfigWithoutDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := cachedRuntimeConfig(context.Background(), filepath.Join(file, "wasm"), nil, minimalWASM); err == nil {
+	if _, err := cachedRuntimeConfig(context.Background(), filepath.Join(file, "wasm"), wazero.NewRuntimeConfig(), minimalWASM); err == nil {
 		t.Error("expected an error when the directory cannot be created")
+	}
+}
+
+func TestCachedRuntimeConfigKeepsTheCacheWhenInterrupted(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wasm")
+
+	if _, err := cachedRuntimeConfig(context.Background(), dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	entries := cacheEntries(t, dir)
+	if len(entries) != 1 {
+		t.Skipf("no compiler on this platform: cache entries = %v", entries)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// The SQLite build is not in the cache, so it has to be compiled.
+	if _, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), sqlite3.Binary); err == nil {
+		t.Error("expected an error when the compilation is interrupted")
+	}
+
+	if _, err := os.Stat(entries[0]); err != nil {
+		t.Errorf("the cache was reset: %v", err)
 	}
 }

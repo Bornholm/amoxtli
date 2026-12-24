@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"log/slog"
-	"math/bits"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -12,7 +11,6 @@ import (
 	"github.com/ncruces/go-sqlite3"
 	"github.com/pkg/errors"
 	"github.com/tetratelabs/wazero"
-	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
 )
 
@@ -36,6 +34,7 @@ func precompileSQLite(ctx context.Context) {
 			return
 		}
 
+		// RuntimeConfig is never nil here: importing sqlitevec sets it.
 		cfg, err := cachedRuntimeConfig(ctx, filepath.Join(root, "amoxtli", "wasm"), sqlite3.RuntimeConfig, sqlite3.Binary)
 		if err != nil {
 			slog.DebugContext(ctx, "sqlite wasm cache disabled", slog.Any("error", err))
@@ -46,18 +45,14 @@ func precompileSQLite(ctx context.Context) {
 	})
 }
 
-// cachedRuntimeConfig returns base (go-sqlite3's defaults when nil) backed by a
-// compilation cache which already holds binary. dir must be dedicated to the
+// cachedRuntimeConfig returns base backed by a compilation cache which
+// already holds binary. dir must be dedicated to the
 // cache: it is deleted when its content is unusable.
 //
 // Compiling here rather than leaving it to go-sqlite3 matters because wazero
 // reports a cache failure (truncated entry, full disk) as a compilation
 // failure, which would make every SQLite connection fail.
 func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeConfig, binary []byte) (wazero.RuntimeConfig, error) {
-	if base == nil {
-		base = defaultRuntimeConfig()
-	}
-
 	ctx = experimental.WithCompilationWorkers(ctx, goruntime.GOMAXPROCS(0))
 
 	compile := func() (wazero.RuntimeConfig, error) {
@@ -87,6 +82,11 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 		return cfg, nil
 	}
 
+	// An interrupted compilation says nothing about the cache.
+	if ctx.Err() != nil {
+		return nil, err
+	}
+
 	// wazero does not delete a corrupted entry: start over from an empty cache.
 	slog.DebugContext(ctx, "resetting the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
 
@@ -95,17 +95,4 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 	}
 
 	return compile()
-}
-
-// defaultRuntimeConfig mirrors the configuration go-sqlite3 v0.23.0 applies
-// when sqlite3.RuntimeConfig is nil.
-func defaultRuntimeConfig() wazero.RuntimeConfig {
-	pages := uint32(4096) // 256MB
-	if bits.UintSize < 64 {
-		pages = 512 // 32MB
-	}
-
-	return wazero.NewRuntimeConfig().
-		WithMemoryLimitPages(pages).
-		WithCoreFeatures(api.CoreFeaturesV2)
 }
