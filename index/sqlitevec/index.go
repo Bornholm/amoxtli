@@ -51,6 +51,7 @@ type Index struct {
 	// for the running ones. Nil when the index owns no connection.
 	closed    chan struct{}
 	closeOnce sync.Once
+	closeErr  error
 	// oversample caches unfilteredOversample; a write marks it stale.
 	oversampleMu    sync.Mutex
 	oversample      int
@@ -1230,14 +1231,14 @@ func NewIndexAtPath(path string, client llm.Client, funcs ...OptionFunc) (*Index
 
 // Close closes the connections owned by the index (NewIndexAtPath). An index
 // built with NewIndex owns nothing and Close is a no-op. The operations using a
-// connection complete first; the others fail with ErrClosed. That wait is short:
-// a connection is only held for SQL, never during a call to the embeddings model.
+// connection complete first; the others fail with ErrClosed. A connection is only
+// held for SQL, never during a call to the embeddings model: at worst, Close
+// waits for a write blocked by another process, up to the busy timeout (30 s).
+// Closing again returns the same error.
 func (i *Index) Close() error {
 	if len(i.ownedConns) == 0 {
 		return nil
 	}
-
-	var firstErr error
 
 	i.closeOnce.Do(func() {
 		close(i.closed)
@@ -1250,15 +1251,15 @@ func (i *Index) Close() error {
 		}
 
 		for _, conn := range i.ownedConns {
-			if err := conn.Close(); err != nil && firstErr == nil {
-				firstErr = err
+			if err := conn.Close(); err != nil && i.closeErr == nil {
+				i.closeErr = errors.WithStack(err)
 			}
 		}
 
 		i.vectors = newVectorCache(i.vectors.maxSize)
 	})
 
-	return errors.WithStack(firstErr)
+	return i.closeErr
 }
 
 var (
