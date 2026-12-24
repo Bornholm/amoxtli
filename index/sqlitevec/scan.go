@@ -148,6 +148,10 @@ type blockRef struct {
 // normalizeQuery), restricted to a collection partition unless partition is
 // allPartitions, nearest first. The scan is exhaustive and exact; partitioning
 // is what bounds its cost.
+//
+// It takes several statements to read a block, so conn must be in a transaction
+// (see retryOnConn) for them to see the same snapshot: otherwise a slot freed
+// and filled again in between would give its vector to the former row.
 func (i *Index) knnLeg(ctx context.Context, conn *sqlite3.Conn, query []float32, k int, partition string, filter index.Filter) ([]vecMatch, error) {
 	// nil when there is no filter.
 	eligible, err := eligibleRows(conn, filter, partition)

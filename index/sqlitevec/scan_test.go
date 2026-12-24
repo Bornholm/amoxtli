@@ -345,7 +345,11 @@ func TestScanConcurrent(t *testing.T) {
 				}
 				defer release()
 
-				matches, err := idx.knnLeg(ctx, conn, query, 25, partition, filter)
+				var matches []vecMatch
+				err = retryOnConn(ctx, conn, func(ctx context.Context, conn *sqlite3.Conn) (err error) {
+					matches, err = idx.knnLeg(ctx, conn, query, 25, partition, filter)
+					return err
+				})
 				if err != nil {
 					t.Errorf("%+v", err)
 				}
@@ -399,6 +403,74 @@ func TestScanConcurrent(t *testing.T) {
 				t.Errorf("the cache holds %d bytes, counts %d, for a budget of %d", size, idx.vectors.size, idx.vectors.maxSize)
 			}
 		})
+	}
+}
+
+// TestScanReadsOneSnapshot replaces every vector while a search is running: the
+// search must keep reading the rows and the vectors it started with.
+func TestScanReadsOneSnapshot(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(1))
+	path := filepath.Join(t.TempDir(), "index.sqlite")
+
+	writer, reader := openScanIndex(t, path, -1), openScanIndex(t, path, -1)
+	insertVectors(t, writer, r, "a", 100)
+
+	conn, release, err := reader.acquireReader(ctx)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	defer release()
+
+	query := randomVector(r)
+	scan := func(conn *sqlite3.Conn) []vecMatch {
+		matches, err := reader.knnLeg(ctx, conn, query, 100, "a", nil)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		return matches
+	}
+
+	var before []vecMatch
+
+	// The same wrapper as Index.search.
+	err = retryOnConn(ctx, conn, func(ctx context.Context, conn *sqlite3.Conn) error {
+		before = scan(conn)
+
+		refs, err := reader.listBlocks(conn, 1, "a")
+		if err != nil {
+			return err
+		}
+
+		execWriter(t, writer, "DELETE FROM embeddings_vec2;")
+		insertVectors(t, writer, r, "a", 100)
+
+		// The columns were read before the write, the vectors are read after.
+		block := &vecBlock{validity: refs[0].validity, rowIDs: refs[0].rowIDs, ids: usedRowIDs(refs[0].validity, refs[0].rowIDs)}
+		if err := reader.readVectors(conn, refs[0].id, block); err != nil {
+			return err
+		}
+
+		nearest := nearestRows{k: 100}
+		for n, id := range block.ids {
+			nearest.add(id, squaredL2(query, block.vectors[n*scanTestSize:(n+1)*scanTestSize]))
+		}
+		if !slices.Equal(nearest.matches(), before) {
+			t.Error("the vectors do not come from the snapshot of the rows")
+		}
+
+		if !slices.Equal(scan(conn), before) {
+			t.Error("the search saw a write made after it started")
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if slices.Equal(scan(conn), before) {
+		t.Error("the next search did not see the write")
 	}
 }
 
