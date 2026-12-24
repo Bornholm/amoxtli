@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/pkg/errors"
@@ -66,6 +68,8 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 	// (interruption, lack of memory).
 	slog.DebugContext(ctx, "repairing the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
 
+	removeStaleRepairs(ctx, dir)
+
 	fresh, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+"-")
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -83,6 +87,35 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 	}
 
 	return cfg, nil
+}
+
+// staleRepairAge is far beyond the duration of a repair, about a second.
+const staleRepairAge = time.Hour
+
+// removeStaleRepairs deletes the temporary directories left by killed repairs.
+// Doing it on repair is enough: a killed one leaves the entry to be repaired by
+// the next command. The recent ones may belong to a running process.
+func removeStaleRepairs(ctx context.Context, dir string) {
+	siblings, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil {
+		slog.DebugContext(ctx, "could not list the sqlite wasm cache repairs", slog.Any("error", err))
+		return
+	}
+
+	for _, sibling := range siblings {
+		if !strings.HasPrefix(sibling.Name(), filepath.Base(dir)+"-") {
+			continue
+		}
+
+		info, err := sibling.Info()
+		if err != nil || time.Since(info.ModTime()) < staleRepairAge {
+			continue
+		}
+
+		if err := os.RemoveAll(filepath.Join(filepath.Dir(dir), sibling.Name())); err != nil {
+			slog.DebugContext(ctx, "could not remove a stale sqlite wasm cache repair", slog.Any("error", err))
+		}
+	}
 }
 
 // moveEntries moves the files of a compilation cache into another one, on the

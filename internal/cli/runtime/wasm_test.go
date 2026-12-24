@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/ncruces/go-sqlite3"
 	"github.com/tetratelabs/wazero"
@@ -98,6 +100,15 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Left by a repair killed two hours ago.
+	stale, old := dir+"-stale", time.Now().Add(-2*staleRepairAge)
+	if err := os.Mkdir(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+
 	cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
 	if err != nil {
 		t.Fatalf("%+v", err)
@@ -164,6 +175,45 @@ func TestCachedRuntimeConfigSurvivesFailedRepair(t *testing.T) {
 	assertOnlyCache(t, filepath.Dir(dir))
 }
 
+func TestRemoveStaleRepairs(t *testing.T) {
+	root := t.TempDir()
+	old := time.Now().Add(-2 * staleRepairAge)
+
+	for name, modTime := range map[string]time.Time{
+		"wasm":     old, // the cache itself
+		"wasm-old": old,
+		"wasm-new": time.Now(),
+		"other":    old,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	removeStaleRepairs(context.Background(), filepath.Join(root, "wasm"))
+
+	siblings, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, sibling := range siblings {
+		names = append(names, sibling.Name())
+	}
+
+	if want := []string{"other", "wasm", "wasm-new"}; !slices.Equal(names, want) {
+		t.Errorf("remaining directories = %v, want %v", names, want)
+	}
+}
+
+// A full disk takes the same path as a read-only cache: both make wazero fail to
+// write the entry. It was checked by hand, on a 2 MB tmpfs mounted in a user
+// namespace (unshare -rm), which is too small for the SQLite build.
 func TestCachedRuntimeConfigSurvivesReadOnlyCache(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
