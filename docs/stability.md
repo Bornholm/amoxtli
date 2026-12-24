@@ -98,8 +98,11 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   l'anglais ne trouve plus les documents qui ne partagent avec elle que des mots
   vides de sa langue (« de », « la ») : elle peut donc renvoyer moins de
   résultats, ou aucun. Un mot de la liste qui a aussi un sens propre (« été »)
-  n'est cherché que si la requête ne contient que des mots vides. Seules les
-  requêtes changent, aucune réindexation n'est nécessaire.
+  n'est cherché que si la requête ne contient que des mots vides. Dans une
+  requête en plusieurs langues, un mot vide de l'une est aussi ignoré dans les
+  autres (« an », mot vide allemand, dans « une fois par an »), sauf s'il n'est
+  vide qu'en anglais. Seules les requêtes changent, aucune réindexation n'est
+  nécessaire.
 
 ## Contraintes de dépendances
 

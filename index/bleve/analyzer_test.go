@@ -61,6 +61,29 @@ func TestQueryAnalyzerDropsStopWords(t *testing.T) {
 				"comment", "configur", "dure", "validite", "session", "passerel", "gueltigkeitsdau", "sitzungen", "unser", "umgebung", "aendern",
 			},
 		},
+		{
+			name: "Elisions in French and German",
+			query: "Quel est l'état d'une société pour les entreprises qu'elle contrôle ?\n\n" +
+				"Wie kann ich die Gültigkeitsdauer der Sitzungen in unserer Umgebung ändern?",
+			langs: []string{"de", "fr"},
+			want: []string{
+				"l'etat", "societe", "entrepris", "control", "gultigkeitsdau", "sitzung", "uns", "umgebung", "and",
+				"etat", "societ", "entrepris", "control", "gueltigkeitsdau", "sitzungen", "unser", "umgebung", "aendern",
+				"l'etat", "societe", "entrepris", "control", "gueltigkeitsdau", "sitzungen", "unser", "umgebung", "aendern",
+			},
+		},
+		{
+			name: "Only stop words in French and German",
+			query: "Nous avons été avec vous, vous serez sans nous pour cette même.\n\n" +
+				"Wir haben das nicht mit euch, und wir wollen das auch nicht ohne sie.",
+			langs: []string{"de", "fr"},
+			want: []string{
+				"nous", "avon", "ete", "avec", "vous", "vous", "serez", "san", "nous", "pour", "cett", "mem",
+				"wir", "haben", "das", "nicht", "mit", "euch", "und", "wir", "wolen", "das", "auch", "nicht", "ohne", "sie",
+				"nou", "avon", "ete", "avec", "vou", "vou", "serez", "san", "nou", "pour", "cett", "meme",
+				"wir", "haben", "da", "nicht", "mit", "euch", "und", "wir", "wollen", "da", "auch", "nicht", "ohn", "sie",
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if langs := lang.DetectAll(tc.query, lang.MaxDetected); !slices.Equal(langs, tc.langs) {
