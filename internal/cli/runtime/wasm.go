@@ -87,7 +87,10 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 		return nil, err
 	}
 
-	// wazero does not delete a corrupted entry: start over from an empty cache.
+	// Failing to write the entry (full disk, read-only directory) does not lead
+	// here, see compile: what remains is an entry that cannot be read. wazero
+	// does not delete it, so start over from an empty cache. Other processes
+	// have the module in memory and at worst compile it again.
 	slog.DebugContext(ctx, "resetting the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
 
 	if err := os.RemoveAll(dir); err != nil {
