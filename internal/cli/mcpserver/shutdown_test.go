@@ -12,6 +12,20 @@ import (
 	"github.com/pkg/errors"
 )
 
+// await receives from ch, or fails the test rather than blocking it when what is
+// expected does not happen.
+func await[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(shutdownTimeout / 2):
+		t.Fatalf("timed out waiting for %s", what)
+		panic("unreachable")
+	}
+}
+
 // TestServeHTTPDrainsRequests cancels the server while a client holds a stream
 // open and another one waits for a response.
 func TestServeHTTPDrainsRequests(t *testing.T) {
@@ -63,8 +77,8 @@ func TestServeHTTPDrainsRequests(t *testing.T) {
 		response <- string(body)
 	}()
 
-	<-started
-	<-started
+	await(t, started, "the first request")
+	await(t, started, "the second request")
 	cancel()
 
 	select {
@@ -74,19 +88,14 @@ func TestServeHTTPDrainsRequests(t *testing.T) {
 	}
 	close(finish)
 
-	select {
-	case err := <-served:
-		if err != nil {
-			t.Errorf("%+v", err)
-		}
-	case <-time.After(shutdownTimeout / 2):
-		t.Fatal("the open stream held the shutdown back")
+	if err := await(t, served, "the shutdown, despite the open stream"); err != nil {
+		t.Errorf("%+v", err)
 	}
 
 	if !completed.Load() {
 		t.Error("the server returned before the end of a request")
 	}
-	if body := <-response; body != "done" {
+	if body := await(t, response, "the response"); body != "done" {
 		t.Errorf("response = %q, want %q", body, "done")
 	}
 }
@@ -136,7 +145,7 @@ func TestServeHTTPDrainsRequestsOnListenerFailure(t *testing.T) {
 		}
 	}()
 
-	<-started
+	await(t, started, "the request")
 	close(listener.fail)
 
 	select {
@@ -146,7 +155,7 @@ func TestServeHTTPDrainsRequestsOnListenerFailure(t *testing.T) {
 	}
 	close(finish)
 
-	if err := <-served; !errors.Is(err, errListener) {
+	if err := await(t, served, "the shutdown"); !errors.Is(err, errListener) {
 		t.Errorf("error = %v, want the listener's", err)
 	}
 	if !completed.Load() {
