@@ -124,6 +124,41 @@ index:
 	}
 }
 
+func TestPostgresLegWeights(t *testing.T) {
+	const base = "index:\n  driver: postgres\n  postgres:\n    dsn: postgres://localhost/kb\n"
+	for _, tc := range []struct {
+		name, keys string
+		ft, vec    float64
+		wantErr    string
+	}{
+		{name: "unset", ft: 1, vec: 1},
+		{name: "both", keys: "    fulltext_weight: 0.3\n    vector_weight: 0.7\n", ft: 0.3, vec: 0.7},
+		{name: "full-text alone", keys: "    fulltext_weight: 0.5\n", ft: 0.5, vec: 1},
+		{name: "vector alone", keys: "    vector_weight: 3\n", ft: 1, vec: 3},
+		{name: "zero full-text", keys: "    fulltext_weight: 0\n", ft: 0, vec: 1},
+		{name: "negative", keys: "    vector_weight: -1\n", wantErr: "not negative"},
+		{name: "nan", keys: "    fulltext_weight: .nan\n", wantErr: "finite"},
+		{name: "infinite", keys: "    vector_weight: .inf\n", wantErr: "finite"},
+		{name: "both zero", keys: "    fulltext_weight: 0\n    vector_weight: 0\n", wantErr: "cannot both be 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse(base+tc.keys, noEnv)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %+v", err)
+			}
+			if ft, vec := cfg.Index.Postgres.LegWeights(); ft != tc.ft || vec != tc.vec {
+				t.Errorf("weights = %v / %v, want %v / %v", ft, vec, tc.ft, tc.vec)
+			}
+		})
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	cases := []struct {
 		name    string

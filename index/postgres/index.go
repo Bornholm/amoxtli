@@ -216,15 +216,22 @@ func WithBM25(enabled bool) OptionFunc {
 // and the embeddings model, so measure it on questions with known answers.
 //
 // A zero weight skips the leg, which saves its query (and, for the vector leg,
-// the embeddings call). A negative weight, or two zero weights, is ignored.
+// the embeddings call). A negative or non-finite weight, or two zero weights,
+// is ignored.
 func WithLegWeights(fullText, vector float64) OptionFunc {
 	return func(opts *Options) {
-		if fullText < 0 || vector < 0 || (fullText == 0 && vector == 0) {
+		if !validWeight(fullText) || !validWeight(vector) || (fullText == 0 && vector == 0) {
 			return
 		}
 		opts.FullTextWeight = fullText
 		opts.VectorWeight = vector
 	}
+}
+
+// validWeight reports whether w is a finite, non-negative number. NaN fails
+// the comparison.
+func validWeight(w float64) bool {
+	return w >= 0 && !math.IsInf(w, 1)
 }
 
 func NewOptions(funcs ...OptionFunc) *Options {
@@ -603,11 +610,8 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 
 	group, groupCtx := errgroup.WithContext(ctx)
 
-	// A zero-weight leg would add nothing to the fused scores: it is not run.
-	// Without a vector leg the full-text one always runs, whatever its weight,
-	// so that the index never returns nothing by configuration.
-	vectorOn := i.llm != nil && i.vectorWeight > 0
-	if i.fullTextWeight > 0 || !vectorOn {
+	fullTextOn, vectorOn := i.activeLegs()
+	if fullTextOn {
 		group.Go(func() error {
 			var err error
 			ftsHits, err = i.ftsSearch(groupCtx, pool, query, filter, opts, limit)
@@ -628,6 +632,15 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 	}
 
 	return index.AggregateHits(i.fuse(ftsHits, vecHits), limit)
+}
+
+// activeLegs reports which legs a search runs. A zero-weight leg would add
+// nothing to the fused scores: it is not run. Without a vector leg the
+// full-text one always runs, whatever its weight, so that the index never
+// returns nothing by configuration.
+func (i *Index) activeLegs() (fullText, vector bool) {
+	vector = i.llm != nil && i.vectorWeight > 0
+	return i.fullTextWeight > 0 || !vector, vector
 }
 
 // fuse merges the two legs' ranked chunks with weighted Reciprocal Rank
