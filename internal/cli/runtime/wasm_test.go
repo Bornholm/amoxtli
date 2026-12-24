@@ -92,6 +92,12 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The entry of another build, which another process may be using.
+	other := filepath.Join(filepath.Dir(entries[0]), "other")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
 	if err != nil {
 		t.Fatalf("%+v", err)
@@ -106,6 +112,53 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 
 	if len(repaired) != len(valid) {
 		t.Errorf("entry size = %d after repair, want %d", len(repaired), len(valid))
+	}
+
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("the repair removed another entry: %v", err)
+	}
+
+	assertOnlyCache(t, filepath.Dir(dir))
+}
+
+// TestCachedRuntimeConfigSurvivesFailedRepair corrupts an entry of a cache that
+// cannot be written: the configuration must work nonetheless.
+func TestCachedRuntimeConfigSurvivesFailedRepair(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "wasm")
+
+	if _, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	entries := cacheEntries(t, dir)
+	if len(entries) != 1 {
+		t.Skipf("no compiler on this platform: cache entries = %v", entries)
+	}
+
+	if err := os.Truncate(entries[0], 10); err != nil {
+		t.Fatal(err)
+	}
+
+	versioned := filepath.Dir(entries[0])
+	if err := os.Chmod(versioned, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(versioned, 0o700) })
+
+	cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	assertRuns(t, cfg)
+
+	if remaining := cacheEntries(t, dir); len(remaining) != 1 {
+		t.Errorf("cache entries = %v, want the former one", remaining)
 	}
 
 	assertOnlyCache(t, filepath.Dir(dir))
