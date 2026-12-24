@@ -3,10 +3,13 @@ package amoxtli
 import (
 	"context"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/bornholm/amoxtli/index"
+	bleveIndex "github.com/bornholm/amoxtli/index/bleve"
+	gormStore "github.com/bornholm/amoxtli/ingest/gorm"
 	"github.com/bornholm/amoxtli/model"
 	"github.com/pkg/errors"
 )
@@ -168,6 +171,55 @@ func TestCodexSetDocumentCollections(t *testing.T) {
 	if sources := searchSources(t, codex, WithSearchCollections(collID)); len(sources) != 0 {
 		t.Errorf("document still found in its former collection: %v", sources)
 	}
+	if sources := searchSources(t, codex, WithSearchCollections(otherID)); len(sources) != 1 {
+		t.Errorf("document not found in its new collection: %v", sources)
+	}
+}
+
+// The indexes read the document in parallel: reading it must not write to it.
+// Only the race detector sees the failure.
+func TestCodexSetDocumentCollectionsWithTwoIndexes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	indexers := make([]Indexer, 0, 2)
+	for _, id := range []string{"first", "second"} {
+		idx, err := bleveIndex.OpenOrCreate(ctx, filepath.Join(dir, id))
+		if err != nil {
+			t.Fatalf("could not open bleve index: %+v", errors.WithStack(err))
+		}
+		t.Cleanup(func() { idx.Close() })
+		indexers = append(indexers, Indexer{ID: id, Index: idx, Weight: 0.5})
+	}
+
+	store, err := gormStore.NewSQLiteStore(filepath.Join(dir, "data.sqlite"))
+	if err != nil {
+		t.Fatalf("could not open store: %+v", errors.WithStack(err))
+	}
+	t.Cleanup(func() { store.Close() })
+
+	codex, err := New(ctx, WithStore(store), WithIndexers(indexers...), WithDisableHyDE(), WithDisableJudge())
+	if err != nil {
+		t.Fatalf("could not create codex: %+v", errors.WithStack(err))
+	}
+	t.Cleanup(func() { codex.Close() })
+
+	collID, err := codex.CreateCollection(ctx, "test")
+	if err != nil {
+		t.Fatalf("CreateCollection: %+v", errors.WithStack(err))
+	}
+	otherID, err := codex.CreateCollection(ctx, "other")
+	if err != nil {
+		t.Fatalf("CreateCollection: %+v", errors.WithStack(err))
+	}
+
+	indexSync(t, codex, collID, "https://example.net/a.md", nil)
+	id := documentIDBySource(t, codex, collID, "https://example.net/a.md")
+
+	if err := codex.SetDocumentCollections(ctx, id, otherID); err != nil {
+		t.Fatalf("SetDocumentCollections: %+v", errors.WithStack(err))
+	}
+
 	if sources := searchSources(t, codex, WithSearchCollections(otherID)); len(sources) != 1 {
 		t.Errorf("document not found in its new collection: %v", sources)
 	}

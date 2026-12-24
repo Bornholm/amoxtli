@@ -210,6 +210,7 @@ func (i *Index) Search(ctx context.Context, query string, opts index.SearchOptio
 	queries := []bleveQuery.Query{}
 
 	matchQuery := bleve.NewMatchQuery(query)
+	matchQuery.Analyzer = AnalyzerDynamicLangQuery
 	queries = append(queries, matchQuery)
 
 	if len(opts.Collections) > 0 {

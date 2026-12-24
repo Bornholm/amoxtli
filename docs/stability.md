@@ -94,6 +94,15 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
 - **Erreurs de `index/sqlitevec`.** Une recherche dont l'embedding est trop court,
   nul ou non fini échoue au lieu de renvoyer des résultats sans distance valable.
   `Close` attend les opérations en cours ; les suivantes renvoient `ErrClosed`.
+- **Mots vides dans `index/bleve`.** Une question dans une autre langue que
+  l'anglais ne trouve plus les documents qui ne partagent avec elle que des mots
+  vides de sa langue (« de », « la ») : elle peut donc renvoyer moins de
+  résultats, ou aucun. Un mot de la liste qui a aussi un sens propre (« été »)
+  n'est cherché que si la requête ne contient que des mots vides. Dans une
+  requête en plusieurs langues, un mot vide de l'une est aussi ignoré dans les
+  autres (« an », mot vide allemand, dans « une fois par an »), sauf s'il n'est
+  vide qu'en anglais. Seules les requêtes changent, aucune réindexation n'est
+  nécessaire.
 
 ## Contraintes de dépendances
 

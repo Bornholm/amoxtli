@@ -43,7 +43,19 @@ import (
 	_ "github.com/blevesearch/bleve/v2/analysis/lang/tr"
 )
 
-const AnalyzerDynamicLang = "dynamiclang"
+const (
+	// AnalyzerDynamicLang analyzes the indexed texts with the analyzer of each
+	// language they are written in, and with the default one (English) as a
+	// common ground: a short query is often attributed to the wrong language,
+	// and would share no term with the documents otherwise.
+	AnalyzerDynamicLang = "dynamiclang"
+	// AnalyzerDynamicLangQuery is AnalyzerDynamicLang for the queries. The
+	// default analyzer only knows its own stop words, so it brings back those
+	// the analyzer of the detected language removed: a French question would
+	// match any French text on "de" or "la". They are dropped here rather than
+	// at indexing, which would require existing corpora to be reindexed.
+	AnalyzerDynamicLangQuery = "dynamiclangquery"
+)
 
 type DetectLangAppendCharFilter struct {
 	defaultLang string
@@ -89,7 +101,11 @@ func (c *GermanSpecialTokenFilter) Filter(ts analysis.TokenStream) analysis.Toke
 
 type DynamicLangTokenizer struct {
 	cache           *registry.Cache
+	defaultLang     string
 	defaultAnalyzer analysis.Analyzer
+	// dropStopWords removes from the output of each analyzer the stop words of
+	// the other detected languages.
+	dropStopWords bool
 }
 
 func (d *DynamicLangTokenizer) Tokenize(input []byte) analysis.TokenStream {
@@ -97,19 +113,70 @@ func (d *DynamicLangTokenizer) Tokenize(input []byte) analysis.TokenStream {
 	if beg >= 0 {
 		langPart := input[beg+1:]
 		input = input[:beg]
-		langs := bytes.Split(langPart, []byte{','})
-		var ts analysis.TokenStream
+		langs := strings.Split(string(langPart), ",")
+		var ts, all analysis.TokenStream
 		for _, lang := range langs {
-			sLang := string(lang)
-			analyzer, err := d.cache.AnalyzerNamed(sLang)
+			analyzer, err := d.cache.AnalyzerNamed(lang)
 			if err != nil {
 				continue
 			}
-			ts = append(ts, analyzer.Analyze(input)...)
+			tokens := analyzer.Analyze(input)
+			if d.dropStopWords {
+				all = append(all, tokens...)
+				tokens = d.withoutStopWords(input, tokens, lang, langs)
+			}
+			ts = append(ts, tokens...)
+		}
+		if len(ts) == 0 {
+			// Nothing but stop words: they are all there is to search for, and
+			// some are words of their own ("été").
+			return all
 		}
 		return ts
 	}
 	return d.defaultAnalyzer.Analyze(input)
+}
+
+// withoutStopWords returns the tokens of the analyzer of lang which are not a
+// stop word of another of langs. The stop words of the default language are left
+// alone: it is always one of langs, even when the text has none of it, and "an"
+// is a word in French. The words are read from input, since the terms are
+// stemmed.
+func (d *DynamicLangTokenizer) withoutStopWords(input []byte, tokens analysis.TokenStream, lang string, langs []string) analysis.TokenStream {
+	type wordLists struct {
+		stopWords, articles analysis.TokenMap
+	}
+
+	var others []wordLists
+	for _, other := range langs {
+		if other == lang || other == d.defaultLang {
+			continue
+		}
+		// Not every language has a list of stop words, and few have articles
+		// to elide. A nil list holds no word.
+		stopWords, err := d.cache.TokenMapNamed("stop_" + other)
+		if err != nil {
+			continue
+		}
+		articles, _ := d.cache.TokenMapNamed("articles_" + other)
+		others = append(others, wordLists{stopWords: stopWords, articles: articles})
+	}
+
+	kept := make(analysis.TokenStream, 0, len(tokens))
+	for _, t := range tokens {
+		word := strings.ToLower(string(input[t.Start:t.End]))
+		// The other tokenizers keep the elisions in one word: "c'est", "d'une".
+		// Only an article is elided: the "s" of "Tesla's" is not a word.
+		article, elided, _ := strings.Cut(strings.ReplaceAll(word, "’", "'"), "'")
+
+		if !slices.ContainsFunc(others, func(l wordLists) bool {
+			return l.stopWords[word] || l.articles[article] && l.stopWords[elided]
+		}) {
+			kept = append(kept, t)
+		}
+	}
+
+	return kept
 }
 
 type AsciiFoldingTokenFilter struct {
@@ -143,32 +210,43 @@ func init() {
 		return &AsciiFoldingTokenFilter{asciifoldingCharFilter: asciifoldingCharFilter}, nil
 	})
 
-	registry.RegisterTokenizer("dynamiclangtokenizer", func(config map[string]interface{}, cache *registry.Cache) (analysis.Tokenizer, error) {
-		var defaultAnalyzer analysis.Analyzer
+	registry.RegisterTokenizer("dynamiclangtokenizer", dynamicLangTokenizer(false))
+	registry.RegisterTokenizer("dynamiclangquerytokenizer", dynamicLangTokenizer(true))
 
+	registry.RegisterAnalyzer(AnalyzerDynamicLang, dynamicLangAnalyzer("dynamiclangtokenizer"))
+	registry.RegisterAnalyzer(AnalyzerDynamicLangQuery, dynamicLangAnalyzer("dynamiclangquerytokenizer"))
+}
+
+func dynamicLangTokenizer(dropStopWords bool) registry.TokenizerConstructor {
+	return func(config map[string]interface{}, cache *registry.Cache) (analysis.Tokenizer, error) {
+		defaultLang := en.AnalyzerName
 		if dLang, ok := config["default_lang"].(string); ok {
-			var err error
-			defaultAnalyzer, err = cache.AnalyzerNamed(dLang)
-			if err != nil {
-				defaultAnalyzer, _ = cache.AnalyzerNamed(en.AnalyzerName)
-			}
-		} else {
-			defaultAnalyzer, _ = cache.AnalyzerNamed(en.AnalyzerName)
+			defaultLang = dLang
+		}
+
+		defaultAnalyzer, err := cache.AnalyzerNamed(defaultLang)
+		if err != nil {
+			defaultLang = en.AnalyzerName
+			defaultAnalyzer, _ = cache.AnalyzerNamed(defaultLang)
 		}
 
 		return &DynamicLangTokenizer{
 			cache:           cache,
+			defaultLang:     defaultLang,
 			defaultAnalyzer: defaultAnalyzer,
+			dropStopWords:   dropStopWords,
 		}, nil
-	})
+	}
+}
 
-	registry.RegisterAnalyzer(AnalyzerDynamicLang, func(config map[string]interface{}, cache *registry.Cache) (analysis.Analyzer, error) {
+func dynamicLangAnalyzer(tokenizer string) registry.AnalyzerConstructor {
+	return func(config map[string]interface{}, cache *registry.Cache) (analysis.Analyzer, error) {
 		detectLangAppendCharFilter, err := cache.CharFilterNamed("detectlangappend")
 		if err != nil {
 			return nil, err
 		}
 
-		dynamicLangTokenizer, err := cache.TokenizerNamed("dynamiclangtokenizer")
+		dynamicLangTokenizer, err := cache.TokenizerNamed(tokenizer)
 		if err != nil {
 			return nil, err
 		}
@@ -195,5 +273,5 @@ func init() {
 		}
 
 		return &rv, nil
-	})
+	}
 }
