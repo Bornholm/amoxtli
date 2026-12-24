@@ -46,8 +46,8 @@ func precompileSQLite(ctx context.Context) {
 }
 
 // cachedRuntimeConfig returns base backed by a compilation cache which
-// already holds binary. dir must be dedicated to the
-// cache: it is deleted when its content is unusable.
+// already holds binary. dir must be dedicated to the cache: it is replaced when
+// its content is unusable.
 //
 // Compiling here rather than leaving it to go-sqlite3 matters because wazero
 // reports a cache failure (truncated entry, full disk) as a compilation
@@ -55,47 +55,58 @@ func precompileSQLite(ctx context.Context) {
 func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeConfig, binary []byte) (wazero.RuntimeConfig, error) {
 	ctx = experimental.WithCompilationWorkers(ctx, goruntime.GOMAXPROCS(0))
 
-	compile := func() (wazero.RuntimeConfig, error) {
-		cache, err := wazero.NewCompilationCacheWithDir(dir)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		cfg := base.WithCompilationCache(cache)
-
-		// Neither the runtime nor the module is closed: the cache also keeps
-		// the compiled module in memory, where go-sqlite3 finds it.
-		if _, err = wazero.NewRuntimeWithConfig(ctx, cfg).CompileModule(ctx, binary); err != nil {
-			// When only writing the entry failed, the module is in memory
-			// nonetheless and compiling again succeeds.
-			_, err = wazero.NewRuntimeWithConfig(ctx, cfg).CompileModule(ctx, binary)
-		}
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		return cfg, nil
-	}
-
-	cfg, err := compile()
+	cfg, err := compileCached(ctx, dir, base, binary)
 	if err == nil {
 		return cfg, nil
 	}
 
-	// An interrupted compilation says nothing about the cache.
-	if ctx.Err() != nil {
+	// wazero does not delete a corrupted entry, but the cache is shared and the
+	// failure may have another cause (interruption, lack of memory): only
+	// replace it once the compilation succeeded with an empty one.
+	slog.DebugContext(ctx, "resetting the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
+
+	fresh, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+"-")
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	defer os.RemoveAll(fresh)
+
+	cfg, err = compileCached(ctx, fresh, base, binary)
+	if err != nil {
 		return nil, err
 	}
 
-	// Failing to write the entry (full disk, read-only directory) does not lead
-	// here, see compile: what remains is an entry that cannot be read. wazero
-	// does not delete it, so start over from an empty cache. Other processes
-	// have the module in memory and at worst compile it again.
-	slog.DebugContext(ctx, "resetting the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
+	// cfg does not need the directory anymore, see compileCached.
+	err = os.RemoveAll(dir)
+	if err == nil {
+		err = os.Rename(fresh, dir)
+	}
+	if err != nil {
+		slog.DebugContext(ctx, "could not replace the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
+	}
 
-	if err := os.RemoveAll(dir); err != nil {
+	return cfg, nil
+}
+
+// compileCached compiles binary through the cache held in dir. The returned
+// configuration keeps the compiled module in memory, where go-sqlite3 finds it:
+// that is why neither the runtime nor the module is closed.
+func compileCached(ctx context.Context, dir string, base wazero.RuntimeConfig, binary []byte) (wazero.RuntimeConfig, error) {
+	cache, err := wazero.NewCompilationCacheWithDir(dir)
+	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 
-	return compile()
+	cfg := base.WithCompilationCache(cache)
+
+	if _, err = wazero.NewRuntimeWithConfig(ctx, cfg).CompileModule(ctx, binary); err != nil {
+		// When only writing the entry failed (full disk, read-only directory),
+		// the module is in memory nonetheless and compiling again succeeds.
+		_, err = wazero.NewRuntimeWithConfig(ctx, cfg).CompileModule(ctx, binary)
+	}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return cfg, nil
 }

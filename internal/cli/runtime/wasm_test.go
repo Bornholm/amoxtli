@@ -107,6 +107,8 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 	if len(repaired) != len(valid) {
 		t.Errorf("entry size = %d after repair, want %d", len(repaired), len(valid))
 	}
+
+	assertOnlyCache(t, filepath.Dir(dir))
 }
 
 func TestCachedRuntimeConfigSurvivesReadOnlyCache(t *testing.T) {
@@ -155,27 +157,56 @@ func TestCachedRuntimeConfigWithoutDirectory(t *testing.T) {
 	}
 }
 
-func TestCachedRuntimeConfigKeepsTheCacheWhenInterrupted(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "wasm")
-
-	if _, err := cachedRuntimeConfig(context.Background(), dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
-		t.Fatalf("%+v", err)
-	}
-
-	entries := cacheEntries(t, dir)
-	if len(entries) != 1 {
-		t.Skipf("no compiler on this platform: cache entries = %v", entries)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
+// TestCachedRuntimeConfigKeepsTheCacheOnOtherFailures checks that a compilation
+// failing for a reason of its own leaves the shared cache alone.
+func TestCachedRuntimeConfigKeepsTheCacheOnOtherFailures(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	// The SQLite build is not in the cache, so it has to be compiled.
-	if _, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), sqlite3.Binary); err == nil {
-		t.Error("expected an error when the compilation is interrupted")
+	for name, tc := range map[string]struct {
+		ctx    context.Context
+		binary []byte
+	}{
+		// The SQLite build is not in the cache, so it has to be compiled.
+		"interrupted":    {ctx: canceled, binary: sqlite3.Binary},
+		"invalid module": {ctx: context.Background(), binary: minimalWASM[:len(minimalWASM)-1]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "wasm")
+
+			if _, err := cachedRuntimeConfig(context.Background(), dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
+				t.Fatalf("%+v", err)
+			}
+
+			entries := cacheEntries(t, dir)
+			if len(entries) != 1 {
+				t.Skipf("no compiler on this platform: cache entries = %v", entries)
+			}
+
+			if _, err := cachedRuntimeConfig(tc.ctx, dir, wazero.NewRuntimeConfig(), tc.binary); err == nil {
+				t.Error("expected an error")
+			}
+
+			if _, err := os.Stat(entries[0]); err != nil {
+				t.Errorf("the cache was reset: %v", err)
+			}
+
+			assertOnlyCache(t, root)
+		})
+	}
+}
+
+// assertOnlyCache checks that no temporary directory is left next to the cache.
+func assertOnlyCache(t *testing.T, root string) {
+	t.Helper()
+
+	siblings, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(entries[0]); err != nil {
-		t.Errorf("the cache was reset: %v", err)
+	if len(siblings) != 1 {
+		t.Errorf("the cache directory has siblings: %v", siblings)
 	}
 }
