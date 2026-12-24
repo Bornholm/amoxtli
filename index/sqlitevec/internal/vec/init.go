@@ -21,6 +21,10 @@
 //     access panic on every KNN query. v1.9.0+ fixes it; the interpreter
 //     runtime is unaffected but far slower.
 //
+// The parent package also reads the shadow tables of vec0 directly (scan.go), a
+// layout internal to sqlite-vec: an update of sqlite3.wasm must keep
+// TestScanMatchesVec0 passing. It is part of the default test suite.
+//
 // See LICENSE in this directory for the sqlite-vec license and attribution.
 package vec
 

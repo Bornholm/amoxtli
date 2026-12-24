@@ -6,7 +6,7 @@
 | `model` | Modèle de domaine : Document, Section, Collection |
 | `index` | Contrat `index.Index` + options de recherche |
 | `index/bleve` | Backend plein-texte (bleve) |
-| `index/sqlitevec` | Backend vectoriel (sqlite-vec + embeddings) : vec0 partitionné par collection, quantization binaire optionnelle |
+| `index/sqlitevec` | Backend vectoriel (sqlite-vec + embeddings) : vec0 partitionné par collection |
 | `index/postgres` | Backend hybride PostgreSQL (FTS `tsvector` + pgvector, fusion RRF) |
 | `index/pipeline` | Index composite : fusion RRF pondérée par index + transformers (HyDE, Judge, dédup) |
 | `retrieval` | Orchestration de récupération pilotée par le grounding (γ) : vérification, re-retrieval itératif, décomposition de requête, reranker LLM |
@@ -325,10 +325,10 @@ le fait échouer en désignant les requêtes fautives.
 
 `WithReranking()` insère un reranker LLM (`retrieval.NewLLMReranker`) dans le pipeline de recherche : il réordonne les candidats fusionnés (et filtrés) par pertinence à la requête, réutilisant le budget `WithMaxTotalWords` pour borner le prompt. Contrairement au Judge (qui filtre), le reranker ne fait que réordonner. Il s'exécute après le filtrage métadonnées et avant la pagination, donc l'ordre reranké est celui exposé et encodé dans les curseurs.
 
-### Index vectoriel sqlite-vec : partition et quantization
+### Index vectoriel sqlite-vec : partition et scan en Go
 
-vec0 effectue un **scan exhaustif** (pas d'index ANN). Deux leviers en bornent
-le coût :
+La recherche est un **scan exhaustif** et exact (pas d'index ANN). Deux leviers
+en bornent le coût :
 
 - **Partition par collection** (schéma v2) : une ligne vec0 par
   (chunk × collection), la collection étant la *partition key* vec0. Une
@@ -341,12 +341,41 @@ le coût :
   chunks (`embeddings_id`) avec un index classique. La migration v1→v2 est
   automatique à l'ouverture : les blobs existants sont **re-liés, pas
   re-calculés**.
-- **Quantization binaire** (`coarse_quantization`, opt-in, dimension divisible
-  par 8) : recherche en deux temps — KNN Hamming sur la colonne
-  `embedding_coarse bit[N]` (~30× plus rapide) présélectionnant k×8 candidats,
-  puis re-scoring float et tri. Perte de qualité marginale (littérature < 1 %),
-  pertinent au-delà de ~100k chunks. À valider sur le harness d'éval avant de
-  l'activer en production.
+- **Scan en Go sur des vecteurs gardés en mémoire** (`index/sqlitevec/scan.go`).
+  Une requête KNN de vec0 passe l'essentiel de son temps à relire les vecteurs
+  dans la base. vec0 reste le stockage, mais ses blocs (jusqu'à 1 024 vecteurs
+  contigus) sont lus directement dans ses tables internes, puis conservés d'une
+  recherche à l'autre. Chaque recherche relit la liste des lignes de chaque bloc
+  et la compare à celle du bloc en mémoire : comme un rowid n'est jamais
+  réattribué, une liste identique garantit des vecteurs identiques. Le cache
+  reste donc exact quand un autre processus écrit dans le fichier.
+
+  Mesuré à k = 40, une fois le cache chargé : 1,7 ms au lieu de 10 ms sur 5 315
+  chunks en 1024 dimensions, et environ 5 fois plus rapide sur 100 000 chunks
+  quand le cache les contient tous. La première recherche d'un processus coûte
+  autant qu'avec vec0. `TestScanMatchesVec0` compare les résultats à ceux de
+  vec0.
+
+  Le budget (`cache_size`, 64 Mio par défaut) correspond à environ 16 000
+  vecteurs en 1024 dimensions. Au-delà, les blocs restants sont relus à chaque
+  recherche. Le ramasse-miettes de Go peut laisser le processus occuper jusqu'au
+  double de ce budget ; `GOMEMLIMIT` permet de le contenir. Sur 100 000 chunks
+  en 1024 dimensions, le processus occupe environ 170 Mo avec 64 Mio de budget
+  et 420 à 480 Mo avec 256 Mio, contre 110 Mo avec le KNN de vec0.
+
+  La CLI ne garde les vecteurs que dans `amoxtli mcp`. Une commande ponctuelle
+  s'arrêterait avant de profiter du cache, et sans lui sa recherche est plus
+  rapide : 9 ms au lieu de 12 avec vec0 sur 5 261 chunks, 126 ms au lieu de 168
+  sur 100 000.
+
+Une présélection sur des vecteurs quantifiés en binaire (`coarse_quantization`)
+a existé et a été retirée. Le build WASM de sqlite-vec tronque chaque mot de
+64 bits à 32 dans la distance de Hamming, et perdait donc des résultats (76 %
+des 40 plus proches voisins retrouvés sur SciFact en bge-m3, contre 94 % avec
+une distance correcte, requêtes synthétiques). Elle n'était pas plus rapide non
+plus : le re-scoring par rowid la rendait environ 8 fois plus lente que le scan
+direct à 5 000 chunks, et équivalente à 100 000. La colonne `embedding_coarse`
+reste dans le schéma, sans être lue : vec0 ne sait pas supprimer une colonne.
 
 ### Coût LLM par recherche
 

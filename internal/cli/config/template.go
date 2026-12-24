@@ -41,10 +41,10 @@ index:
     embeddings_concurrency: 0
     # Dedicated read connections for concurrent searches (WAL). 0 = default (4).
     read_pool: 0
-    # Two-stage vector search: binary-quantized (Hamming) preselection then
-    # float re-scoring. ~30x faster scans on large corpora (100k+ chunks) for a
-    # marginal quality cost. Requires vector_size divisible by 8. Off by default.
-    coarse_quantization: false
+    # Memory budget, in bytes, for the vectors "amoxtli mcp" keeps between
+    # searches (4 bytes per dimension and chunk). Raise it on a large corpus.
+    # 0 = default (64 MiB), negative = no cache.
+    cache_size: 0
   # Hybrid PostgreSQL index (index.driver: postgres). Requires the "vector" and
   # "unaccent" extensions. The vector leg activates when llm.embeddings is set.
   #

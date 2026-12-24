@@ -36,8 +36,15 @@ connexions de lecture (`WithReadPoolSize`), de sorte que les recherches
 concurrentes s'exécutent chacune sur sa connexion sous isolation snapshot WAL au
 lieu de se sérialiser. Les migrations de schéma et le contrôle d'identité
 modèle/dimension sont effectués à l'ouverture. Sur le fonctionnement interne de
-l'index (partition vec0 par collection, quantization binaire, poussée des
-filtres), voir [architecture.md](architecture.md).
+l'index (partition vec0 par collection, scan en Go, poussée des filtres), voir
+[architecture.md](architecture.md).
+
+Les vecteurs sont gardés en mémoire entre les recherches, dans la limite de
+`WithVectorCacheSize` (64 Mio par défaut, valeur négative pour désactiver).
+Comptez 4 octets par dimension et par chunk. Sur un serveur au-delà de 16 000
+chunks en 1024 dimensions, augmentez ce budget pour garder tout l'index en
+mémoire. Dans la CLI, la clé `index.vector.cache_size` (en octets) ne concerne
+que `amoxtli mcp` : les autres commandes ne gardent aucun vecteur en mémoire.
 
 ## Build WASM embarqué
 
@@ -45,6 +52,12 @@ Aucune directive `replace` n'est nécessaire côté consommateur : `index/sqlite
 embarque son propre build WASM de SQLite incluant l'extension sqlite-vec (voir
 `index/sqlitevec/internal/vec`). Il n'y a donc ni cgo, ni bibliothèque native à
 installer.
+
+La compilation de ce WASM domine le temps d'ouverture (de 0,5 à plus
+d'une seconde). La CLI la met en cache sur disque (voir [cli.md](cli.md)) ; une
+application qui embarque la bibliothèque peut faire de même en ajoutant un
+`wazero.CompilationCache` à `sqlite3.RuntimeConfig`, après `EnsureVecWASM` et
+avant la première connexion.
 
 ## Contraintes de versions (`ncruces/go-sqlite3` et `wazero`)
 

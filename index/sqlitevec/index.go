@@ -1,7 +1,6 @@
 package sqlitevec
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,12 +29,9 @@ type Index struct {
 	maxWords              int
 	vectorSize            int
 	embeddingsConcurrency int
-	// coarse enables the two-stage binary-quantization search (only honored
-	// when the vector size supports it, i.e. divisible by 8).
-	coarse  bool
-	getConn func(ctx context.Context) (*sqlite3.Conn, error)
-	llm     llm.Client
-	model   string
+	getConn               func(ctx context.Context) (*sqlite3.Conn, error)
+	llm                   llm.Client
+	model                 string
 	// connLock (see lockConn) serializes the statements run on the writer
 	// connection: Index, Delete, metadata updates, All and snapshots, and the
 	// searches of NewIndex, which share the caller's single connection. A
@@ -47,14 +43,24 @@ type Index struct {
 	// connection and rely on WAL snapshot isolation instead, so they neither
 	// serialize on the writer nor on each other.
 	readers chan *sqlite3.Conn
+	// vectors keeps the scanned vectors in memory (see scan.go).
+	vectors *vectorCache
 	// ownedConns are the connections opened (and closed) by the index itself.
 	ownedConns []*sqlite3.Conn
+	// closed is closed by Close, to turn away new operations while it waits
+	// for the running ones. Nil when the index owns no connection.
+	closed    chan struct{}
+	closeOnce sync.Once
+	closeErr  error
 	// oversample caches unfilteredOversample; a write marks it stale.
 	oversampleMu    sync.Mutex
 	oversample      int
 	oversampleAt    time.Time
 	oversampleStale atomic.Bool
 }
+
+// ErrClosed is returned by the operations of an index closed by Close.
+var ErrClosed = errors.New("sqlitevec: index closed")
 
 // DefaultMaxWords bounds, by default, the number of words per chunk sent to the
 // embeddings model.
@@ -93,12 +99,11 @@ type Options struct {
 	// NewIndexAtPath (defaults to DefaultReadPoolSize when <= 0). Ignored by
 	// NewIndex, which uses the single caller-owned connection.
 	ReadPoolSize int
-	// CoarseQuantization enables the two-stage search: a fast KNN on the
-	// binary-quantized vectors (Hamming distance) preselects k×8 candidates,
-	// re-scored with the full float vectors. ~30× faster scans at a marginal
-	// quality cost, worthwhile on large corpora. Requires a vector size
-	// divisible by 8.
-	CoarseQuantization bool
+	// VectorCacheSize bounds, in bytes, the memory holding the vectors between
+	// searches (defaults to DefaultVectorCacheSize when 0; negative disables
+	// the cache). A vector takes 4 bytes per dimension. The vectors beyond the
+	// budget are read from the database on every search.
+	VectorCacheSize int64
 }
 
 type OptionFunc func(opts *Options)
@@ -140,12 +145,22 @@ func WithReadPoolSize(n int) OptionFunc {
 	}
 }
 
-// WithCoarseQuantization toggles the two-stage binary-quantization search
-// (see Options.CoarseQuantization).
-func WithCoarseQuantization(enabled bool) OptionFunc {
+// WithVectorCacheSize bounds, in bytes, the memory holding the vectors between
+// searches (see Options.VectorCacheSize).
+func WithVectorCacheSize(size int64) OptionFunc {
 	return func(opts *Options) {
-		opts.CoarseQuantization = enabled
+		opts.VectorCacheSize = size
 	}
+}
+
+// WithCoarseQuantization used to toggle a two-stage search preselecting its
+// candidates on binary-quantized vectors.
+//
+// Deprecated: it has no effect and will be removed. The embedded sqlite-vec
+// build computed wrong Hamming distances, which lost results, and the search
+// was not faster than the direct scan.
+func WithCoarseQuantization(bool) OptionFunc {
+	return func(*Options) {}
 }
 
 func NewOptions(funcs ...OptionFunc) *Options {
@@ -503,8 +518,8 @@ func (i *Index) Index(ctx context.Context, document model.Document, funcs ...ind
 	}, sqlite3.BUSY, sqlite3.LOCKED)
 }
 
-// hasCoarse reports whether the index stores (and may search) the
-// binary-quantized column — the vector size must be divisible by 8.
+// hasCoarse reports whether the schema has the binary-quantized column (see
+// supportsCoarse).
 func (i *Index) hasCoarse() bool {
 	return supportsCoarse(i.vectorSize)
 }
@@ -806,7 +821,7 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 		return nil, errors.New("embeddings response is empty")
 	}
 
-	queryVec, err := sqlite_vec.SerializeFloat32(toFloat32(vectors[0]))
+	queryVec, err := i.normalizeQuery(vectors[0])
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -833,15 +848,14 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 		// duplicate rows of multi-collection chunks.
 		// A match is a chunk and maxResults counts sources, so a long
 		// document can take several of the k matches. The KNN is not widened
-		// to reach maxResults sources, though: the cost of a sqlite-vec scan
-		// grows with k, and on MLDR (10,000 articles of 5,000 words) widening
-		// it made the vector leg 1.7 times slower for the same recall at 1,
-		// 10 and 50 documents, the lexical leg bringing the other sources.
+		// to reach maxResults sources, though: on MLDR (10,000 articles of
+		// 5,000 words) it left the recall at 1, 10 and 50 documents unchanged,
+		// the lexical leg bringing the other sources.
 		var matches []vecMatch
 
 		if len(opts.Collections) > 0 {
 			for _, collection := range opts.Collections {
-				legMatches, err := i.knnLeg(conn, queryVec, min(maxResults, maxKNN), string(collection), filter)
+				legMatches, err := i.knnLeg(ctx, conn, queryVec, min(maxResults, maxKNN), string(collection), filter)
 				if err != nil {
 					return errors.WithStack(err)
 				}
@@ -852,7 +866,7 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 			if err != nil {
 				return errors.WithStack(err)
 			}
-			matches, err = i.knnLeg(conn, queryVec, min(maxResults*oversample, maxKNN), allPartitions, filter)
+			matches, err = i.knnLeg(ctx, conn, queryVec, min(maxResults*oversample, maxKNN), allPartitions, filter)
 			if err != nil {
 				return errors.WithStack(err)
 			}
@@ -916,183 +930,8 @@ func (i *Index) unfilteredOversample(conn *sqlite3.Conn) (int, error) {
 	return oversample, nil
 }
 
-// maxKNN bounds the k of a KNN leg (sqlite-vec refuses k above 4096).
+// maxKNN bounds the k of a KNN leg.
 const maxKNN = 4096
-
-// coarseOversample is the candidate multiplier of the two-stage search: the
-// binary (Hamming) stage preselects k×coarseOversample rows, re-scored with
-// the float vectors. ×8 keeps the quality loss marginal (<1% in the
-// sqlite-vec literature).
-const coarseOversample = 8
-
-// knnLeg runs one KNN query, restricted to a collection partition unless
-// partition is allPartitions. Note vec0 performs an exhaustive scan (there is
-// no ANN index); partitioning and coarse quantization are the two levers that
-// bound its cost.
-func (i *Index) knnLeg(conn *sqlite3.Conn, queryVec []byte, k int, partition string, filter index.Filter) ([]vecMatch, error) {
-	if i.coarse && i.hasCoarse() {
-		return i.knnCoarse(conn, queryVec, k, partition, filter)
-	}
-	return i.knnDirect(conn, queryVec, k, partition, filter)
-}
-
-// knnDirect is the single-stage KNN on the float vectors.
-func (i *Index) knnDirect(conn *sqlite3.Conn, queryVec []byte, k int, partition string, filter index.Filter) ([]vecMatch, error) {
-	prefilter, filterArgs, err := rowidPrefilter(filter)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	sql := fmt.Sprintf(`
-		SELECT v.rowid, v.distance
-		FROM embeddings_vec2 v
-		WHERE v.embedding MATCH vec_normalize(vec_slice(?, 0, %d))
-		AND k = ?`, i.vectorSize)
-	if partition != allPartitions {
-		sql += ` AND v.collection_id = ?`
-	}
-	sql += prefilter
-	sql += ` ORDER BY v.distance ASC;`
-
-	stmt, _, err := conn.Prepare(sql)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	defer stmt.Close()
-
-	if err := stmt.BindBlob(1, queryVec); err != nil {
-		return nil, errors.WithStack(err)
-	}
-	if err := stmt.BindInt(2, k); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	next := 3
-	if partition != allPartitions {
-		if err := stmt.BindText(next, partition); err != nil {
-			return nil, errors.WithStack(err)
-		}
-		next++
-	}
-	if _, err := bindArgs(stmt, next, filterArgs); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	var matches []vecMatch
-	for stmt.Step() {
-		matches = append(matches, vecMatch{rowID: stmt.ColumnInt64(0), distance: stmt.ColumnFloat(1)})
-	}
-	if err := stmt.Err(); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	return matches, nil
-}
-
-// knnCoarse is the two-stage KNN: Hamming preselection on the binary-quantized
-// column, then float re-scoring of the candidates.
-func (i *Index) knnCoarse(conn *sqlite3.Conn, queryVec []byte, k int, partition string, filter index.Filter) ([]vecMatch, error) {
-	prefilter, filterArgs, err := rowidPrefilter(filter)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	sql := fmt.Sprintf(`
-		SELECT v.rowid
-		FROM embeddings_vec2 v
-		WHERE v.embedding_coarse MATCH vec_quantize_binary(vec_normalize(vec_slice(?, 0, %d)))
-		AND k = ?`, i.vectorSize)
-	if partition != allPartitions {
-		sql += ` AND v.collection_id = ?`
-	}
-	sql += prefilter
-	sql += ` ORDER BY distance ASC;`
-
-	stmt, _, err := conn.Prepare(sql)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	if err := stmt.BindBlob(1, queryVec); err != nil {
-		stmt.Close()
-		return nil, errors.WithStack(err)
-	}
-	if err := stmt.BindInt(2, min(k*coarseOversample, maxKNN)); err != nil {
-		stmt.Close()
-		return nil, errors.WithStack(err)
-	}
-
-	next := 3
-	if partition != allPartitions {
-		if err := stmt.BindText(next, partition); err != nil {
-			stmt.Close()
-			return nil, errors.WithStack(err)
-		}
-		next++
-	}
-	if _, err := bindArgs(stmt, next, filterArgs); err != nil {
-		stmt.Close()
-		return nil, errors.WithStack(err)
-	}
-
-	var candidates []int64
-	for stmt.Step() {
-		candidates = append(candidates, stmt.ColumnInt64(0))
-	}
-	if err := stmt.Err(); err != nil {
-		stmt.Close()
-		return nil, errors.WithStack(err)
-	}
-	if err := stmt.Close(); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	if len(candidates) == 0 {
-		return nil, nil
-	}
-
-	// Re-score the candidates with the float vectors (same L2-on-normalized
-	// metric as the direct KNN), then keep the top k.
-	jsonCandidates, err := json.Marshal(candidates)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	rescoreSQL := fmt.Sprintf(`
-		SELECT v.rowid, vec_distance_l2(v.embedding, vec_normalize(vec_slice(?, 0, %d)))
-		FROM embeddings_vec2 v
-		WHERE v.rowid IN ( SELECT value FROM json_each(?) );`, i.vectorSize)
-
-	rescore, _, err := conn.Prepare(rescoreSQL)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	defer rescore.Close()
-
-	if err := rescore.BindBlob(1, queryVec); err != nil {
-		return nil, errors.WithStack(err)
-	}
-	if err := rescore.BindText(2, string(jsonCandidates)); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	var matches []vecMatch
-	for rescore.Step() {
-		matches = append(matches, vecMatch{rowID: rescore.ColumnInt64(0), distance: rescore.ColumnFloat(1)})
-	}
-	if err := rescore.Err(); err != nil {
-		return nil, errors.WithStack(err)
-	}
-
-	slices.SortFunc(matches, func(a, b vecMatch) int {
-		return cmp.Compare(a.distance, b.distance)
-	})
-	if len(matches) > k {
-		matches = matches[:k]
-	}
-
-	return matches, nil
-}
 
 // resolveMatches maps the KNN hits back to chunks (via embeddings_vec_map),
 // deduplicates chunks reached through several collection partitions (keeping
@@ -1183,9 +1022,15 @@ func resolveMatches(conn *sqlite3.Conn, matches []vecMatch) ([]index.Hit, error)
 // bounds memory access). Use NewIndexAtPath for concurrent searches.
 func (i *Index) acquireReader(ctx context.Context) (*sqlite3.Conn, func(), error) {
 	if i.readers != nil {
+		if i.isClosed() {
+			return nil, nil, errors.WithStack(ErrClosed)
+		}
+
 		select {
 		case conn := <-i.readers:
 			return conn, func() { i.readers <- conn }, nil
+		case <-i.closed:
+			return nil, nil, errors.WithStack(ErrClosed)
 		case <-ctx.Done():
 			return nil, nil, errors.WithStack(ctx.Err())
 		}
@@ -1206,11 +1051,26 @@ func (i *Index) acquireReader(ctx context.Context) (*sqlite3.Conn, func(), error
 // lockConn takes the connection lock, or gives up when ctx is done: a
 // search whose caller went away does not wait behind a long indexing.
 func (i *Index) lockConn(ctx context.Context) (func(), error) {
+	if i.isClosed() {
+		return nil, errors.WithStack(ErrClosed)
+	}
+
 	select {
 	case i.connLock <- struct{}{}:
 		return func() { <-i.connLock }, nil
+	case <-i.closed:
+		return nil, errors.WithStack(ErrClosed)
 	case <-ctx.Done():
 		return nil, errors.WithStack(ctx.Err())
+	}
+}
+
+func (i *Index) isClosed() bool {
+	select {
+	case <-i.closed:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -1295,17 +1155,12 @@ func retryOnConn(ctx context.Context, conn *sqlite3.Conn, fn func(ctx context.Co
 func NewIndex(conn *sqlite3.Conn, client llm.Client, funcs ...OptionFunc) *Index {
 	opts := NewOptions(funcs...)
 
-	if opts.CoarseQuantization && !supportsCoarse(opts.VectorSize) {
-		slog.Warn("sqlitevec: coarse quantization requires a vector size divisible by 8; disabling it", slog.Int("vectorSize", opts.VectorSize))
-		opts.CoarseQuantization = false
-	}
-
 	return &Index{
 		connLock:              make(chan struct{}, 1),
 		maxWords:              opts.MaxWords,
 		vectorSize:            opts.VectorSize,
 		embeddingsConcurrency: opts.EmbeddingsConcurrency,
-		coarse:                opts.CoarseQuantization,
+		vectors:               newVectorCache(opts.VectorCacheSize),
 		llm:                   client,
 		model:                 opts.EmbeddingsModel,
 		getConn:               createGetConn(conn, opts.EmbeddingsModel, opts.VectorSize),
@@ -1320,10 +1175,6 @@ func NewIndex(conn *sqlite3.Conn, client llm.Client, funcs ...OptionFunc) *Index
 // and the returned index must be Closed by the caller.
 func NewIndexAtPath(path string, client llm.Client, funcs ...OptionFunc) (*Index, error) {
 	opts := NewOptions(funcs...)
-
-	if opts.CoarseQuantization && !supportsCoarse(opts.VectorSize) {
-		return nil, errors.Errorf("sqlitevec: coarse quantization requires a vector size divisible by 8 (got %d)", opts.VectorSize)
-	}
 
 	writer, err := sqlite3.Open(path)
 	if err != nil {
@@ -1366,7 +1217,7 @@ func NewIndexAtPath(path string, client llm.Client, funcs ...OptionFunc) (*Index
 		maxWords:              opts.MaxWords,
 		vectorSize:            opts.VectorSize,
 		embeddingsConcurrency: opts.EmbeddingsConcurrency,
-		coarse:                opts.CoarseQuantization,
+		vectors:               newVectorCache(opts.VectorCacheSize),
 		llm:                   client,
 		model:                 opts.EmbeddingsModel,
 		getConn: func(ctx context.Context) (*sqlite3.Conn, error) {
@@ -1374,21 +1225,41 @@ func NewIndexAtPath(path string, client llm.Client, funcs ...OptionFunc) (*Index
 		},
 		readers:    readers,
 		ownedConns: ownedConns,
+		closed:     make(chan struct{}),
 	}, nil
 }
 
 // Close closes the connections owned by the index (NewIndexAtPath). An index
-// built with NewIndex owns nothing and Close is a no-op. In-flight operations
-// must have completed before calling it.
+// built with NewIndex owns nothing and Close is a no-op. The operations using a
+// connection complete first; the others fail with ErrClosed. A connection is only
+// held for SQL, never during a call to the embeddings model: at worst, Close
+// waits for a write blocked by another process, up to the busy timeout (30 s).
+// Closing again returns the same error.
 func (i *Index) Close() error {
-	var firstErr error
-	for _, conn := range i.ownedConns {
-		if err := conn.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	if len(i.ownedConns) == 0 {
+		return nil
 	}
-	i.ownedConns = nil
-	return errors.WithStack(firstErr)
+
+	i.closeOnce.Do(func() {
+		close(i.closed)
+
+		// Taking the connection lock and every reader waits for their users,
+		// and keeps them: nothing can use a connection afterwards.
+		i.connLock <- struct{}{}
+		for range cap(i.readers) {
+			<-i.readers
+		}
+
+		for _, conn := range i.ownedConns {
+			if err := conn.Close(); err != nil && i.closeErr == nil {
+				i.closeErr = errors.WithStack(err)
+			}
+		}
+
+		i.vectors = newVectorCache(i.vectors.maxSize)
+	})
+
+	return i.closeErr
 }
 
 var (

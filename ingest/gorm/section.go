@@ -32,8 +32,12 @@ type Section struct {
 	End   int
 }
 
+// wrappedSection carries its document because a section loaded along with one
+// does not reference it. Setting s.Document on access instead would be a data
+// race: the indexes read the same document in parallel.
 type wrappedSection struct {
 	s *Section
+	d *Document
 }
 
 // End implements model.Section.
@@ -63,7 +67,7 @@ func (w *wrappedSection) Content() ([]byte, error) {
 
 // Document implements model.Section.
 func (w *wrappedSection) Document() model.Document {
-	return &wrappedDocument{w.s.Document}
+	return &wrappedDocument{w.d}
 }
 
 // ID implements model.Section.
@@ -77,15 +81,14 @@ func (w *wrappedSection) Parent() model.Section {
 		return nil
 	}
 
-	return &wrappedSection{s: w.s.Parent}
+	return &wrappedSection{s: w.s.Parent, d: w.d}
 }
 
 // Sections implements model.Section.
 func (w *wrappedSection) Sections() []model.Section {
 	sections := make([]model.Section, 0, len(w.s.Sections))
 	for _, s := range w.s.Sections {
-		s.Document = w.s.Document
-		sections = append(sections, &wrappedSection{s})
+		sections = append(sections, &wrappedSection{s: s, d: w.d})
 	}
 	return sections
 }
