@@ -57,6 +57,8 @@ func precompileSQLite(ctx context.Context) {
 func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeConfig, binary []byte) (wazero.RuntimeConfig, error) {
 	ctx = experimental.WithCompilationWorkers(ctx, goruntime.GOMAXPROCS(0))
 
+	removeStaleRepairs(ctx, dir)
+
 	cfg, err := compileCached(ctx, dir, base, binary)
 	if err == nil {
 		return cfg, nil
@@ -67,8 +69,6 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 	// deleted, and nothing moves when the failure has another cause
 	// (interruption, lack of memory).
 	slog.DebugContext(ctx, "repairing the sqlite wasm cache", slog.String("dir", dir), slog.Any("error", err))
-
-	removeStaleRepairs(ctx, dir)
 
 	fresh, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+"-")
 	if err != nil {
@@ -93,8 +93,9 @@ func cachedRuntimeConfig(ctx context.Context, dir string, base wazero.RuntimeCon
 const staleRepairAge = time.Hour
 
 // removeStaleRepairs deletes the temporary directories left by killed repairs.
-// Doing it on repair is enough: a killed one leaves the entry to be repaired by
-// the next command. The recent ones may belong to a running process.
+// The recent ones may belong to a running process and are left to a later
+// command, hence a sweep on every start rather than on repair: the command that
+// follows a killed repair completes it, and there may never be another one.
 func removeStaleRepairs(ctx context.Context, dir string) {
 	siblings, err := os.ReadDir(filepath.Dir(dir))
 	if err != nil {

@@ -100,15 +100,6 @@ func TestCachedRuntimeConfigRepairsCorruptedEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Left by a repair killed two hours ago.
-	stale, old := dir+"-stale", time.Now().Add(-2*staleRepairAge)
-	if err := os.Mkdir(stale, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(stale, old, old); err != nil {
-		t.Fatal(err)
-	}
-
 	cfg, err := cachedRuntimeConfig(ctx, dir, wazero.NewRuntimeConfig(), minimalWASM)
 	if err != nil {
 		t.Fatalf("%+v", err)
@@ -173,6 +164,39 @@ func TestCachedRuntimeConfigSurvivesFailedRepair(t *testing.T) {
 	}
 
 	assertOnlyCache(t, filepath.Dir(dir))
+}
+
+// TestCachedRuntimeConfigSweepsKilledRepairs follows a repair killed by a signal:
+// the next command keeps its directory, too recent, and a later one, which has
+// nothing to repair, removes it.
+func TestCachedRuntimeConfigSweepsKilledRepairs(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "wasm")
+
+	orphan := filepath.Join(root, "wasm-123", "wazero")
+	if err := os.MkdirAll(orphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func() {
+		t.Helper()
+		if _, err := cachedRuntimeConfig(context.Background(), dir, wazero.NewRuntimeConfig(), minimalWASM); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
+
+	run()
+	if _, err := os.Stat(orphan); err != nil {
+		t.Errorf("a recent repair was removed: %v", err)
+	}
+
+	old := time.Now().Add(-2 * staleRepairAge)
+	if err := os.Chtimes(filepath.Dir(orphan), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	run()
+	assertOnlyCache(t, root)
 }
 
 func TestRemoveStaleRepairs(t *testing.T) {
