@@ -1230,7 +1230,8 @@ func NewIndexAtPath(path string, client llm.Client, funcs ...OptionFunc) (*Index
 
 // Close closes the connections owned by the index (NewIndexAtPath). An index
 // built with NewIndex owns nothing and Close is a no-op. The operations using a
-// connection complete first; the others fail with ErrClosed.
+// connection complete first; the others fail with ErrClosed. That wait is short:
+// a connection is only held for SQL, never during a call to the embeddings model.
 func (i *Index) Close() error {
 	if len(i.ownedConns) == 0 {
 		return nil
