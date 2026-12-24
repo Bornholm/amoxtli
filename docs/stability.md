@@ -91,6 +91,9 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   entre les recherches, jusqu'à 64 Mio par index. `WithVectorCacheSize` règle
   ce budget, une valeur négative le désactive. Les résultats et le format des
   index ne changent pas.
+- **Erreurs de `index/sqlitevec`.** Une recherche dont l'embedding est trop court,
+  nul ou non fini échoue au lieu de renvoyer des résultats sans distance valable.
+  `Close` attend les opérations en cours ; les suivantes renvoient `ErrClosed`.
 
 ## Contraintes de dépendances
 

@@ -335,7 +335,9 @@ func (i *Index) readVectors(conn *sqlite3.Conn, id int64, block *vecBlock) error
 }
 
 // normalizeQuery applies to a query embedding what indexing applies to the
-// stored vectors: truncation to the vector size, then normalization.
+// stored vectors: truncation to the vector size, then normalization. It rejects
+// a vector without a direction (zero, or holding a NaN or infinite value), which
+// is at no meaningful distance of anything and would silently match nothing.
 func (i *Index) normalizeQuery(embedding []float64) ([]float32, error) {
 	if len(embedding) < i.vectorSize {
 		return nil, errors.Errorf("sqlitevec: the query embedding has %d dimensions, the index expects at least %d", len(embedding), i.vectorSize)
@@ -349,6 +351,10 @@ func (i *Index) normalizeQuery(embedding []float64) ([]float32, error) {
 	}
 
 	norm := float32(math.Sqrt(float64(sum)))
+	if !(norm > 0) || math.IsInf(float64(norm), 0) {
+		return nil, errors.New("sqlitevec: the query embedding cannot be normalized")
+	}
+
 	for n := range query {
 		query[n] /= norm
 	}

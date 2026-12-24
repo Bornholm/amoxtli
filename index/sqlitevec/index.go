@@ -47,12 +47,19 @@ type Index struct {
 	vectors *vectorCache
 	// ownedConns are the connections opened (and closed) by the index itself.
 	ownedConns []*sqlite3.Conn
+	// closed is closed by Close, to turn away new operations while it waits
+	// for the running ones. Nil when the index owns no connection.
+	closed    chan struct{}
+	closeOnce sync.Once
 	// oversample caches unfilteredOversample; a write marks it stale.
 	oversampleMu    sync.Mutex
 	oversample      int
 	oversampleAt    time.Time
 	oversampleStale atomic.Bool
 }
+
+// ErrClosed is returned by the operations of an index closed by Close.
+var ErrClosed = errors.New("sqlitevec: index closed")
 
 // DefaultMaxWords bounds, by default, the number of words per chunk sent to the
 // embeddings model.
@@ -1014,9 +1021,15 @@ func resolveMatches(conn *sqlite3.Conn, matches []vecMatch) ([]index.Hit, error)
 // bounds memory access). Use NewIndexAtPath for concurrent searches.
 func (i *Index) acquireReader(ctx context.Context) (*sqlite3.Conn, func(), error) {
 	if i.readers != nil {
+		if i.isClosed() {
+			return nil, nil, errors.WithStack(ErrClosed)
+		}
+
 		select {
 		case conn := <-i.readers:
 			return conn, func() { i.readers <- conn }, nil
+		case <-i.closed:
+			return nil, nil, errors.WithStack(ErrClosed)
 		case <-ctx.Done():
 			return nil, nil, errors.WithStack(ctx.Err())
 		}
@@ -1037,11 +1050,26 @@ func (i *Index) acquireReader(ctx context.Context) (*sqlite3.Conn, func(), error
 // lockConn takes the connection lock, or gives up when ctx is done: a
 // search whose caller went away does not wait behind a long indexing.
 func (i *Index) lockConn(ctx context.Context) (func(), error) {
+	if i.isClosed() {
+		return nil, errors.WithStack(ErrClosed)
+	}
+
 	select {
 	case i.connLock <- struct{}{}:
 		return func() { <-i.connLock }, nil
+	case <-i.closed:
+		return nil, errors.WithStack(ErrClosed)
 	case <-ctx.Done():
 		return nil, errors.WithStack(ctx.Err())
+	}
+}
+
+func (i *Index) isClosed() bool {
+	select {
+	case <-i.closed:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -1196,21 +1224,39 @@ func NewIndexAtPath(path string, client llm.Client, funcs ...OptionFunc) (*Index
 		},
 		readers:    readers,
 		ownedConns: ownedConns,
+		closed:     make(chan struct{}),
 	}, nil
 }
 
 // Close closes the connections owned by the index (NewIndexAtPath). An index
-// built with NewIndex owns nothing and Close is a no-op. In-flight operations
-// must have completed before calling it.
+// built with NewIndex owns nothing and Close is a no-op. The operations using a
+// connection complete first; the others fail with ErrClosed.
 func (i *Index) Close() error {
-	var firstErr error
-	for _, conn := range i.ownedConns {
-		if err := conn.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	if len(i.ownedConns) == 0 {
+		return nil
 	}
-	i.ownedConns = nil
-	i.vectors = newVectorCache(i.vectors.maxSize)
+
+	var firstErr error
+
+	i.closeOnce.Do(func() {
+		close(i.closed)
+
+		// Taking the connection lock and every reader waits for their users,
+		// and keeps them: nothing can use a connection afterwards.
+		i.connLock <- struct{}{}
+		for range cap(i.readers) {
+			<-i.readers
+		}
+
+		for _, conn := range i.ownedConns {
+			if err := conn.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+
+		i.vectors = newVectorCache(i.vectors.maxSize)
+	})
+
 	return errors.WithStack(firstErr)
 }
 

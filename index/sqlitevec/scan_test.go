@@ -7,10 +7,13 @@ import (
 	"math/rand"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/bornholm/amoxtli/index"
 	"github.com/ncruces/go-sqlite3"
+	"github.com/pkg/errors"
 
 	sqlite_vec "github.com/bornholm/amoxtli/index/sqlitevec/internal/vec"
 )
@@ -289,9 +292,155 @@ func TestVectorCacheKeepsTheRunningScan(t *testing.T) {
 	}
 }
 
-func TestNormalizeQueryRejectsShortEmbedding(t *testing.T) {
+func TestNormalizeQueryRejectsUnusableEmbedding(t *testing.T) {
 	idx := openScanIndex(t, filepath.Join(t.TempDir(), "index.sqlite"), 0)
-	if _, err := idx.normalizeQuery(make([]float64, scanTestSize-1)); err == nil {
-		t.Error("expected an error")
+
+	withFirst := func(v float64) []float64 {
+		embedding := make([]float64, scanTestSize)
+		embedding[0] = v
+		return embedding
+	}
+
+	for name, embedding := range map[string][]float64{
+		"short":    make([]float64, scanTestSize-1),
+		"zero":     withFirst(0),
+		"NaN":      withFirst(math.NaN()),
+		"infinite": withFirst(math.Inf(1)),
+	} {
+		if _, err := idx.normalizeQuery(embedding); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+// TestScanConcurrent runs searches in parallel on a shared cache, as the MCP
+// server does, then along with a writer. It is meaningful under the race
+// detector.
+func TestScanConcurrent(t *testing.T) {
+	ctx := context.Background()
+
+	for name, cacheSize := range map[string]int64{"cached": 0, "partly cached": 100_000, "uncached": -1} {
+		t.Run(name, func(t *testing.T) {
+			r := rand.New(rand.NewSource(1))
+
+			idx, err := NewIndexAtPath(filepath.Join(t.TempDir(), "index.sqlite"), &keywordClient{},
+				WithEmbeddingsModel("mock"),
+				WithVectorSize(scanTestSize),
+				WithReadPoolSize(4),
+				WithVectorCacheSize(cacheSize),
+			)
+			if err != nil {
+				t.Fatalf("could not open index: %+v", err)
+			}
+			t.Cleanup(func() { _ = idx.Close() })
+
+			insertVectors(t, idx, r, "a", 2100)
+			insertVectors(t, idx, r, "b", 1100)
+
+			search := func(query []float32, partition string, filter index.Filter) []vecMatch {
+				conn, release, err := idx.acquireReader(ctx)
+				if err != nil {
+					t.Errorf("%+v", err)
+					return nil
+				}
+				defer release()
+
+				matches, err := idx.knnLeg(ctx, conn, query, 25, partition, filter)
+				if err != nil {
+					t.Errorf("%+v", err)
+				}
+
+				return matches
+			}
+
+			var searches []func() []vecMatch
+			for _, partition := range []string{allPartitions, "a", "b"} {
+				for _, filter := range []index.Filter{nil, {index.Eq("parity", "odd")}} {
+					query := randomVector(r)
+					searches = append(searches, func() []vecMatch { return search(query, partition, filter) })
+				}
+			}
+
+			want := make([][]vecMatch, len(searches))
+			for n, run := range searches {
+				want[n] = run()
+			}
+
+			idx.vectors = newVectorCache(cacheSize)
+
+			var wg sync.WaitGroup
+			for worker := range 8 {
+				wg.Go(func() {
+					for n := range 3 * len(searches) {
+						n = (n + worker) % len(searches)
+						if got := searches[n](); !slices.Equal(got, want[n]) {
+							t.Errorf("search %d: the results differ from a sequential run", n)
+						}
+					}
+				})
+			}
+			wg.Wait()
+
+			for worker := range 4 {
+				wg.Go(func() {
+					for n := range 2 * len(searches) {
+						searches[(n+worker)%len(searches)]()
+					}
+				})
+			}
+			insertVectors(t, idx, r, "a", 200)
+			wg.Wait()
+
+			var size int64
+			for _, block := range idx.vectors.blocks {
+				size += block.size()
+			}
+			if size != idx.vectors.size || size > max(idx.vectors.maxSize, 0) {
+				t.Errorf("the cache holds %d bytes, counts %d, for a budget of %d", size, idx.vectors.size, idx.vectors.maxSize)
+			}
+		})
+	}
+}
+
+// TestCloseWaitsForSearches closes the index while a search holds a connection.
+func TestCloseWaitsForSearches(t *testing.T) {
+	ctx := context.Background()
+	r := rand.New(rand.NewSource(1))
+	idx := openScanIndex(t, filepath.Join(t.TempDir(), "index.sqlite"), 0)
+	insertVectors(t, idx, r, "a", 50)
+
+	conn, release, err := idx.acquireReader(ctx)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- idx.Close() }()
+	<-idx.closed
+
+	select {
+	case <-closed:
+		t.Error("the index was closed under a running search")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	matches, err := idx.knnLeg(ctx, conn, randomVector(r), 10, allPartitions, nil)
+	if err != nil || len(matches) != 10 {
+		t.Errorf("the running search returned %d matches, error %v", len(matches), err)
+	}
+	release()
+
+	if err := <-closed; err != nil {
+		t.Errorf("%+v", err)
+	}
+	if err := idx.Close(); err != nil {
+		t.Errorf("second Close: %+v", err)
+	}
+
+	if _, _, err := idx.acquireReader(ctx); !errors.Is(err, ErrClosed) {
+		t.Errorf("search after Close: error = %v, want ErrClosed", err)
+	}
+	if _, err := idx.lockConn(ctx); !errors.Is(err, ErrClosed) {
+		t.Errorf("write after Close: error = %v, want ErrClosed", err)
 	}
 }
