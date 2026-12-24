@@ -1,7 +1,7 @@
 // Package postgres provides a hybrid index backed by PostgreSQL, combining
 // native full-text search (tsvector + ts_rank) with vector similarity search
 // (pgvector, cosine distance). Results from both legs are fused with
-// Reciprocal Rank Fusion.
+// Reciprocal Rank Fusion, each leg weighted (see WithLegWeights).
 //
 // The vector leg is only active when an llm.Client is provided; without one
 // the index degrades gracefully to full-text search only. In both cases the
@@ -51,6 +51,10 @@ type Index struct {
 	bm25           bool
 	bm25RefreshMu  sync.Mutex
 	bm25Refreshing atomic.Bool
+	// fullTextWeight and vectorWeight scale each leg's contribution to the
+	// fusion; a zero weight skips the leg (see WithLegWeights).
+	fullTextWeight float64
+	vectorWeight   float64
 }
 
 const (
@@ -106,6 +110,13 @@ type Options struct {
 	// BM25 scores the full-text leg with BM25, from lexeme statistics kept in
 	// the database, instead of ts_rank. See bm25.go.
 	BM25 bool
+	// FullTextWeight and VectorWeight scale each leg's contribution to the
+	// Reciprocal Rank Fusion: a chunk ranked r by a leg receives
+	// weight / (60 + r). Both default to 1, the unweighted fusion every index
+	// ran before. Only their ratio changes the order; a zero weight skips the
+	// leg entirely. See WithLegWeights.
+	FullTextWeight float64
+	VectorWeight   float64
 }
 
 // ts_rank normalization flags, as documented by PostgreSQL. They are a bit
@@ -195,6 +206,34 @@ func WithBM25(enabled bool) OptionFunc {
 	}
 }
 
+// WithLegWeights sets the weights of the full-text and vector legs in the
+// fusion (see Options.FullTextWeight). Equal weights leave the order of the
+// unweighted fusion unchanged.
+//
+// An equal fusion lets the weaker leg pull down chunks the stronger one ranks
+// first. On corpora where the dense leg is the stronger, a weighting around
+// 0.3 / 0.7 recovers most of that loss; the right ratio depends on the corpus
+// and the embeddings model, so measure it on questions with known answers.
+//
+// A zero weight skips the leg, which saves its query (and, for the vector leg,
+// the embeddings call). A negative or non-finite weight, or two zero weights,
+// is ignored.
+func WithLegWeights(fullText, vector float64) OptionFunc {
+	return func(opts *Options) {
+		if !validWeight(fullText) || !validWeight(vector) || (fullText == 0 && vector == 0) {
+			return
+		}
+		opts.FullTextWeight = fullText
+		opts.VectorWeight = vector
+	}
+}
+
+// validWeight reports whether w is a finite, non-negative number. NaN fails
+// the comparison.
+func validWeight(w float64) bool {
+	return w >= 0 && !math.IsInf(w, 1)
+}
+
 func NewOptions(funcs ...OptionFunc) *Options {
 	opts := &Options{
 		VectorSize:        DefaultVectorSize,
@@ -203,6 +242,8 @@ func NewOptions(funcs ...OptionFunc) *Options {
 		EFSearchFactor:    DefaultEFSearchFactor,
 		RankNormalization: RankNormalizationNone,
 		SimpleConfigUnion: true,
+		FullTextWeight:    1,
+		VectorWeight:      1,
 	}
 	for _, fn := range funcs {
 		fn(opts)
@@ -226,6 +267,8 @@ func NewIndex(pool *pgxpool.Pool, client llm.Client, funcs ...OptionFunc) *Index
 		efSearchFactor:    opts.EFSearchFactor,
 		rankNormalization: opts.RankNormalization,
 		simpleUnion:       opts.SimpleConfigUnion,
+		fullTextWeight:    opts.FullTextWeight,
+		vectorWeight:      opts.VectorWeight,
 	}
 }
 
@@ -567,13 +610,16 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 
 	group, groupCtx := errgroup.WithContext(ctx)
 
-	group.Go(func() error {
-		var err error
-		ftsHits, err = i.ftsSearch(groupCtx, pool, query, filter, opts, limit)
-		return errors.WithStack(err)
-	})
+	fullTextOn, vectorOn := i.activeLegs()
+	if fullTextOn {
+		group.Go(func() error {
+			var err error
+			ftsHits, err = i.ftsSearch(groupCtx, pool, query, filter, opts, limit)
+			return errors.WithStack(err)
+		})
+	}
 
-	if i.llm != nil {
+	if vectorOn {
 		group.Go(func() error {
 			var err error
 			vecHits, err = i.vecSearch(groupCtx, pool, query, filter, opts, limit)
@@ -585,16 +631,36 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 		return nil, errors.WithStack(err)
 	}
 
-	// Fuse both legs with Reciprocal Rank Fusion
+	return index.AggregateHits(i.fuse(ftsHits, vecHits), limit)
+}
+
+// activeLegs reports which legs a search runs. A zero-weight leg would add
+// nothing to the fused scores: it is not run. Without a vector leg the
+// full-text one always runs, whatever its weight, so that the index never
+// returns nothing by configuration.
+func (i *Index) activeLegs() (fullText, vector bool) {
+	vector = i.llm != nil && i.vectorWeight > 0
+	return i.fullTextWeight > 0 || !vector, vector
+}
+
+// fuse merges the two legs' ranked chunks with weighted Reciprocal Rank
+// Fusion. A full-text leg run without a vector leg keeps a positive weight,
+// so that its order survives a zero full-text weight.
+func (i *Index) fuse(ftsHits, vecHits []chunkHit) []index.Hit {
+	ftsWeight := i.fullTextWeight
+	if ftsWeight <= 0 {
+		ftsWeight = 1
+	}
+
 	fusedScores := map[int64]float64{}
 	hitsByID := map[int64]chunkHit{}
 
 	for rank, hit := range ftsHits {
-		fusedScores[hit.ID] += 1 / float64(rrfK+rank+1)
+		fusedScores[hit.ID] += ftsWeight / float64(rrfK+rank+1)
 		hitsByID[hit.ID] = hit
 	}
 	for rank, hit := range vecHits {
-		fusedScores[hit.ID] += 1 / float64(rrfK+rank+1)
+		fusedScores[hit.ID] += i.vectorWeight / float64(rrfK+rank+1)
 		hitsByID[hit.ID] = hit
 	}
 
@@ -602,8 +668,7 @@ func (i *Index) search(ctx context.Context, query string, filter index.Filter, o
 	for id, hit := range hitsByID {
 		hits = append(hits, index.Hit{Source: hit.Source, Section: model.SectionID(hit.SectionID), Score: fusedScores[id]})
 	}
-
-	return index.AggregateHits(hits, limit)
+	return hits
 }
 
 // tsvectorExpr builds the SQL producing a chunk's (or a query's) tsvector.

@@ -294,6 +294,8 @@ func (rt *Runtime) openPostgresIndexer(ctx context.Context, cfg *config.Config, 
 		pgOpts = append(pgOpts, postgresIndex.WithTextSearchConfig(cfg.Index.Postgres.TextSearchConfig))
 	}
 
+	pgOpts = append(pgOpts, postgresIndex.WithLegWeights(cfg.Index.Postgres.LegWeights()))
+
 	weight := cfg.Index.Postgres.Weight
 	if weight == 0 {
 		weight = 1.0

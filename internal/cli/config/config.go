@@ -5,6 +5,7 @@
 package config
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -217,6 +218,25 @@ type PostgresIndexConfig struct {
 	// TextSearchConfig is the regconfig used when language detection is
 	// inconclusive; empty defers to the library default ("simple").
 	TextSearchConfig string `yaml:"text_search_config"`
+	// FulltextWeight and VectorWeight weight the index's two legs in its
+	// internal fusion. Unset, both are 1 (the unweighted fusion); only their
+	// ratio matters, and 0 skips a leg. Weight above weighs the whole index
+	// against the other indexers of the pipeline, not the legs.
+	FulltextWeight *float64 `yaml:"fulltext_weight"`
+	VectorWeight   *float64 `yaml:"vector_weight"`
+}
+
+// LegWeights returns the weights of the full-text and vector legs, 1 for a key
+// left out.
+func (c PostgresIndexConfig) LegWeights() (fullText, vector float64) {
+	fullText, vector = 1, 1
+	if c.FulltextWeight != nil {
+		fullText = *c.FulltextWeight
+	}
+	if c.VectorWeight != nil {
+		vector = *c.VectorWeight
+	}
+	return fullText, vector
 }
 
 type FulltextIndexConfig struct {
@@ -785,6 +805,15 @@ func (c *Config) Validate() error {
 		}
 		if !looksLikePostgresDSN(dsn) {
 			return errors.New("index.postgres.dsn must be a postgres connection string (postgres://...)")
+		}
+		ft, vec := c.Index.Postgres.LegWeights()
+		for _, w := range []float64{ft, vec} {
+			if w < 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+				return errors.New("index.postgres.fulltext_weight and vector_weight must be finite and not negative")
+			}
+		}
+		if ft == 0 && vec == 0 {
+			return errors.New("index.postgres.fulltext_weight and vector_weight cannot both be 0")
 		}
 	default:
 		return errors.Errorf("unknown index driver %q (expected \"local\" or \"postgres\")", c.Index.Driver)
