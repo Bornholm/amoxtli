@@ -97,8 +97,9 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
 - **Mots vides dans `index/bleve`.** Une question dans une autre langue que
   l'anglais ne trouve plus les documents qui ne partagent avec elle que des mots
   vides de sa langue (« de », « la ») : elle peut donc renvoyer moins de
-  résultats, ou aucun. Seules les requêtes changent, aucune réindexation n'est
-  nécessaire.
+  résultats, ou aucun. Un mot de la liste qui a aussi un sens propre (« été »)
+  n'est cherché que si la requête ne contient que des mots vides. Seules les
+  requêtes changent, aucune réindexation n'est nécessaire.
 
 ## Contraintes de dépendances
 

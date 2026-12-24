@@ -6,6 +6,7 @@ import (
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/bornholm/amoxtli/index"
+	"github.com/bornholm/amoxtli/internal/lang"
 	"github.com/pkg/errors"
 )
 
@@ -15,30 +16,57 @@ func TestQueryAnalyzerDropsStopWords(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		query string
+		// langs are the languages the query is attributed to, right or wrong.
+		langs []string
 		want  []string
 	}{
 		{
 			name:  "French",
 			query: "Quelle est la durée de validité de la carte à puce ?",
+			langs: []string{"fr"},
 			want:  []string{"dure", "validit", "cart", "puce", "dure", "validite", "cart", "puce"},
 		},
 		{
 			name:  "Elisions",
 			query: "Qu’est-ce que c'est que l'état d'une société pour les entreprises ?",
+			langs: []string{"fr"},
 			want:  []string{"etat", "societ", "entrepris", "l'etat", "societe", "entrepris"},
 		},
 		{
 			name:  "English",
 			query: "What is the validity period of the smart card?",
+			langs: []string{"en"},
 			want:  []string{"valid", "period", "smart", "card"},
 		},
 		{
 			name:  "Only stop words",
 			query: "pour les",
+			langs: []string{"fr"},
 			want:  []string{"pour", "le"},
+		},
+		{
+			name:  "English possessive taken for French",
+			query: "What did Tesla's design not need?",
+			langs: []string{"fr"},
+			want:  []string{"what", "did", "tesla'", "design", "not", "need", "tesla", "design", "need"},
+		},
+		{
+			name: "French and German",
+			query: "Comment configurer la durée de validité des sessions de la passerelle ?\n\n" +
+				"Wie kann ich die Gültigkeitsdauer der Sitzungen in unserer Umgebung ändern?",
+			langs: []string{"de", "fr"},
+			want: []string{
+				"comment", "configur", "dure", "validite", "session", "passerell", "gultigkeitsdau", "sitzung", "uns", "umgebung", "and",
+				"coment", "configur", "dure", "validit", "sesion", "paserel", "gueltigkeitsdau", "sitzungen", "unser", "umgebung", "aendern",
+				"comment", "configur", "dure", "validite", "session", "passerel", "gueltigkeitsdau", "sitzungen", "unser", "umgebung", "aendern",
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if langs := lang.DetectAll(tc.query, lang.MaxDetected); !slices.Equal(langs, tc.langs) {
+				t.Fatalf("languages of %q = %q, want %q", tc.query, langs, tc.langs)
+			}
+
 			var got []string
 			for _, token := range mapping.AnalyzerNamed(AnalyzerDynamicLangQuery).Analyze([]byte(tc.query)) {
 				got = append(got, string(token.Term))

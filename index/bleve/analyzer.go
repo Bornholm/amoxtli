@@ -103,8 +103,8 @@ type DynamicLangTokenizer struct {
 	cache           *registry.Cache
 	defaultLang     string
 	defaultAnalyzer analysis.Analyzer
-	// dropStopWords removes from the output of the default analyzer the stop
-	// words of the other detected languages.
+	// dropStopWords removes from the output of each analyzer the stop words of
+	// the other detected languages.
 	dropStopWords bool
 }
 
@@ -114,55 +114,63 @@ func (d *DynamicLangTokenizer) Tokenize(input []byte) analysis.TokenStream {
 		langPart := input[beg+1:]
 		input = input[:beg]
 		langs := strings.Split(string(langPart), ",")
-		var ts, fromDefault analysis.TokenStream
+		var ts, all analysis.TokenStream
 		for _, lang := range langs {
 			analyzer, err := d.cache.AnalyzerNamed(lang)
 			if err != nil {
 				continue
 			}
 			tokens := analyzer.Analyze(input)
-			if d.dropStopWords && lang == d.defaultLang {
-				fromDefault = tokens
-				tokens = d.withoutStopWords(input, tokens, langs)
+			if d.dropStopWords {
+				all = append(all, tokens...)
+				tokens = d.withoutStopWords(input, tokens, lang, langs)
 			}
 			ts = append(ts, tokens...)
 		}
 		if len(ts) == 0 {
 			// Nothing but stop words: they are all there is to search for, and
 			// some are words of their own ("été").
-			return fromDefault
+			return all
 		}
 		return ts
 	}
 	return d.defaultAnalyzer.Analyze(input)
 }
 
-// withoutStopWords returns the tokens which are not a stop word of one of
-// langs, the default language excepted: its analyzer already removed its own.
-// The words are read from input, since the terms are stemmed.
-func (d *DynamicLangTokenizer) withoutStopWords(input []byte, tokens analysis.TokenStream, langs []string) analysis.TokenStream {
-	var stopWords []analysis.TokenMap
-	for _, lang := range langs {
-		if lang == d.defaultLang {
+// withoutStopWords returns the tokens of the analyzer of lang which are not a
+// stop word of another of langs. The stop words of the default language are left
+// alone: it is always one of langs, even when the text has none of it, and "an"
+// is a word in French. The words are read from input, since the terms are
+// stemmed.
+func (d *DynamicLangTokenizer) withoutStopWords(input []byte, tokens analysis.TokenStream, lang string, langs []string) analysis.TokenStream {
+	type wordLists struct {
+		stopWords, articles analysis.TokenMap
+	}
+
+	var others []wordLists
+	for _, other := range langs {
+		if other == lang || other == d.defaultLang {
 			continue
 		}
-		// Not every language has a list.
-		if words, err := d.cache.TokenMapNamed("stop_" + lang); err == nil {
-			stopWords = append(stopWords, words)
+		// Not every language has a list of stop words, and few have articles
+		// to elide. A nil list holds no word.
+		stopWords, err := d.cache.TokenMapNamed("stop_" + other)
+		if err != nil {
+			continue
 		}
+		articles, _ := d.cache.TokenMapNamed("articles_" + other)
+		others = append(others, wordLists{stopWords: stopWords, articles: articles})
 	}
 
 	kept := make(analysis.TokenStream, 0, len(tokens))
 	for _, t := range tokens {
 		word := strings.ToLower(string(input[t.Start:t.End]))
-		// The default tokenizer keeps the elisions: "c'est", "d'une".
-		elided := word
-		if i := strings.LastIndexAny(word, "'’"); i >= 0 {
-			elided = strings.TrimLeft(word[i:], "'’")
-		}
+		// The other tokenizers keep the elisions in one word: "c'est", "d'une".
+		// Only an article is elided: the "s" of "Tesla's" is not a word.
+		article, elided, _ := strings.Cut(strings.ReplaceAll(word, "’", "'"), "'")
 
-		if !slices.ContainsFunc(stopWords, func(words analysis.TokenMap) bool {
-			return words[word] || words[elided]
+		if !slices.ContainsFunc(others, func(l wordLists) bool {
+			return l.stopWords[word] || l.articles[article] && l.stopWords[elided]
 		}) {
 			kept = append(kept, t)
 		}
