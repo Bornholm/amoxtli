@@ -1,8 +1,8 @@
 # Ontologie : entités, relations et faits datés
 
-> **Expérimental.** Seuls le modèle et l'exécution des extracteurs existent pour
-> l'instant : les faits ne sont ni stockés ni interrogeables, et `Codex` ne les
-> connaît pas encore.
+> **Expérimental.** Seuls le modèle et l'extraction existent pour l'instant : les
+> faits ne sont ni stockés ni interrogeables, et `Codex` ne les connaît pas
+> encore.
 
 Le package `ontology` décrit ce dont parle un corpus et les faits que ses
 documents énoncent. Il ne connaît aucun métier : les types et les relations sont
@@ -77,3 +77,63 @@ extracteur sur un corpus.
 La source d'un fait est toujours celle du document lu, quoi qu'en dise
 l'extracteur : c'est elle qui permettra de supprimer le fait avec son document et
 de savoir qui peut le lire.
+
+## Règles d'extraction (`ontology/extract`)
+
+Le package `extract` lit les faits que les documents rendent explicites, sans
+modèle ni LLM. Une règle choisit des documents, y trouve un sujet, puis des
+valeurs :
+
+```go
+rules := extract.Rules{
+    {
+        Name:    "réalisations",
+        Match:   extract.SourceGlob("realisations/**/*.md"),
+        Subject: extract.Entity("Projet", extract.First(extract.Metadata("title"), extract.Heading(1))),
+        Facts: []extract.FactRule{
+            {Relation: "client", Values: extract.Metadata("partenaires")},
+            {Relation: "utilise", Values: extract.Split(extract.ListUnder("Technologies utilisées"), ",")},
+        },
+        ObservedAt: extract.Metadata("date"),
+    },
+    {
+        Name:    "responsables",
+        Each:    extract.Rows("Projet", "Responsable"), // une fois par ligne de tableau
+        Subject: extract.Entity("Projet", extract.Field("Projet")),
+        Facts: []extract.FactRule{{
+            Relation: "responsable", Values: extract.Field("Responsable"),
+            From: extract.Field("Début"), To: extract.Field("Fin"),
+            OngoingTexts: []string{"en cours"},
+        }},
+        DateLayouts: []string{"02/01/2006"},
+    },
+}
+
+extraction, err := ontology.Extract(ctx, schema, document, rules)
+```
+
+| Rôle | Fourni |
+|---|---|
+| Choisir les documents (`Match`) | `SourceGlob`, `Where` (filtre de métadonnées) |
+| Découper un document (`Each`) | `Rows` (lignes de tableau), `Matches` (expression régulière à groupes nommés) |
+| Trouver un texte | `Metadata`, `Heading`, `ListUnder`, `Field`, `SourcePath`, `Const`, `First`, `Split` |
+
+`Matcher`, `Scope` et `Selector` sont des interfaces : une application ajoute les
+siennes. Les règles fournies sont de simples structures, sans fonction, et
+pourront donc être produites depuis une configuration ou exportées.
+
+À savoir :
+
+- **Les documents sont lus comme du markdown**, ce que produisent les
+  convertisseurs. Du code source ou un autre format balisé donnerait des
+  résultats absurdes : écartez-les avec `Match`.
+- **Le texte est lu tel qu'affiché**, sans syntaxe markdown. Un texte barré est
+  ignoré. Une expression de `Matches` ne franchit pas les limites d'un
+  paragraphe et ne voit pas les tableaux.
+- **Aucun format de date n'est deviné** en dehors de l'ISO 8601 : 03/04/2024
+  n'est pas le même jour partout. Les mois en toutes lettres ne sont lus qu'en
+  anglais (`January 2006`), comme le fait le package `time`.
+- **Une fin illisible est signalée et reste inconnue** ; elle ne rend pas le fait
+  « en cours ».
+- **Une règle incohérente avec le schéma** fait échouer l'extraction dès le
+  premier document. `Rules.Validate` la détecte au démarrage.
