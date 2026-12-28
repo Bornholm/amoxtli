@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/bornholm/amoxtli/internal/cdc"
 	corpusText "github.com/bornholm/amoxtli/internal/text"
@@ -390,10 +391,13 @@ func rebranch(s *Section, parentBranch []model.SectionID) {
 // `type: image`) can tag its documents for search-time filtering — symmetrical
 // to what sourcecode.Parse does with type=code/language.
 //
-// Only scalars survive: metadata are compared as JSON values by the index
-// backends, so values are normalized to string/float64/bool and composite
-// values (lists, maps) are dropped. The "source" key is excluded: it is the
-// document source URL, handled separately.
+// Only scalars and lists of scalars survive: metadata are compared as JSON
+// values by the index backends, so values are normalized to
+// string/float64/bool, and the other composite values (maps, nested lists) are
+// dropped. The "source" key is excluded: it is the document source URL, handled
+// separately. So are the reserved keys (see model.ReservedMetadataPrefix):
+// they carry access control lists, which the content of a document must never
+// be able to set for itself.
 func hoistMetadata(frontmatter map[string]any) map[string]any {
 	if len(frontmatter) == 0 {
 		return nil
@@ -402,13 +406,13 @@ func hoistMetadata(frontmatter map[string]any) map[string]any {
 	metadata := make(map[string]any, len(frontmatter))
 
 	for key, rawValue := range frontmatter {
-		if key == "source" {
+		if key == "source" || strings.HasPrefix(key, model.ReservedMetadataPrefix) {
 			continue
 		}
 
 		value, ok := normalizeMetadataValue(rawValue)
 		if !ok {
-			slog.Debug("ignoring non-scalar frontmatter metadata", slog.String("key", key))
+			slog.Debug("ignoring composite frontmatter metadata", slog.String("key", key))
 			continue
 		}
 
@@ -418,9 +422,27 @@ func hoistMetadata(frontmatter map[string]any) map[string]any {
 	return metadata
 }
 
-// normalizeMetadataValue maps a YAML scalar onto its JSON equivalent,
-// reporting false for composite values.
+// normalizeMetadataValue maps a YAML scalar, or a list of scalars, onto its
+// JSON equivalent, reporting false for any other value.
 func normalizeMetadataValue(value any) (any, bool) {
+	list, ok := value.([]any)
+	if !ok {
+		return normalizeMetadataScalar(value)
+	}
+
+	normalized := make([]any, len(list))
+	for i, rawElement := range list {
+		element, ok := normalizeMetadataScalar(rawElement)
+		if !ok {
+			return nil, false
+		}
+		normalized[i] = element
+	}
+
+	return normalized, true
+}
+
+func normalizeMetadataScalar(value any) (any, bool) {
 	switch v := value.(type) {
 	case string:
 		return v, true

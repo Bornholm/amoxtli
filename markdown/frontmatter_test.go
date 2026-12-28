@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/bornholm/amoxtli/model"
@@ -19,6 +20,11 @@ tags:
   - b
 authors:
   name: Ada
+matrix:
+  - [1, 2]
+_acl:
+  - group:admins
+_owner: ada
 ---
 
 # Diagramme
@@ -39,6 +45,7 @@ Un schéma.
 		"pages":    float64(12),
 		"ratio":    1.5,
 		"draft":    true,
+		"tags":     []any{"a", "b"},
 	}
 
 	for key, want := range expected {
@@ -47,7 +54,7 @@ Un schéma.
 			t.Errorf("metadata[%q]: missing", key)
 			continue
 		}
-		if want != got {
+		if !reflect.DeepEqual(want, got) {
 			t.Errorf("metadata[%q]: expected %#v, got %#v", key, want, got)
 		}
 	}
@@ -61,10 +68,17 @@ Un schéma.
 		t.Errorf("doc.Source(): expected the frontmatter source, got %v", doc.Source())
 	}
 
-	// Composite values have no JSON-scalar equivalent for the index backends.
-	for _, key := range []string{"tags", "authors"} {
+	// Maps and nested lists have no equivalent the index backends can compare.
+	for _, key := range []string{"authors", "matrix"} {
 		if _, exists := metadata[key]; exists {
 			t.Errorf("metadata[%q]: expected composite values to be ignored", key)
+		}
+	}
+
+	// A document must not be able to grant access to itself.
+	for _, key := range []string{"_acl", "_owner"} {
+		if _, exists := metadata[key]; exists {
+			t.Errorf("metadata[%q]: expected reserved keys to be ignored", key)
 		}
 	}
 }
