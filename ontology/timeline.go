@@ -108,6 +108,36 @@ func (e Extent) During(from, to Date) Certainty {
 	}
 }
 
+// Start returns the earliest and the latest moments the fact may have started.
+// An unknown bound is billions of years away.
+func (e Extent) Start() (earliest, latest time.Time) {
+	return e.startMin, e.startMax
+}
+
+// End returns the earliest and the latest moments that may be the last one the
+// fact holds. An unknown bound is billions of years away.
+func (e Extent) End() (earliest, latest time.Time) {
+	return e.endMin.Add(-tick), e.endMax.Add(-tick)
+}
+
+// Overlaps tells whether both facts hold at a same moment.
+func (e Extent) Overlaps(other Extent) Certainty {
+	return min(e.Since(other), other.Since(e))
+}
+
+// Since tells whether the fact holds at some point once the other one has
+// started, be it over since.
+func (e Extent) Since(other Extent) Certainty {
+	switch {
+	case e.endMin.After(other.startMax):
+		return Certain
+	case e.endMax.After(other.startMin):
+		return Possible
+	default:
+		return No
+	}
+}
+
 // known returns the narrowest time, bounds included, in which the fact is known
 // to have held at some moment.
 func (e Extent) known() (from, to time.Time) {

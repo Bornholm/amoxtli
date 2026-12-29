@@ -43,6 +43,10 @@ func (s MetadataSelector) Select(record *Record) ([]Match, error) {
 
 	var matches []Match
 	for _, value := range values {
+		// As the stores keep it, for facts not to change when they are
+		// extracted again from a stored document.
+		value = filternorm.Value(value)
+
 		// Not fmt for the numbers: it would write 1e+06.
 		text := ""
 		if number, ok := filternorm.Float(value); ok {

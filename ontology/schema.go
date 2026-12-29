@@ -395,12 +395,19 @@ func (s *Schema) Validate(fact Fact) error {
 	return nil
 }
 
+// maxIDLength bounds the identifiers of the entities, which the stores index. A
+// longer one is a paragraph rather than a name.
+const maxIDLength = 512
+
 func (s *Schema) validateRef(ref EntityRef, typeName string) error {
 	if !s.IsA(ref.Type, typeName) {
 		return errors.Wrapf(ErrInvalidFact, "expected an entity of type %q, got %q", typeName, ref.Type)
 	}
 	if ref.ID == "" {
 		return errors.Wrapf(ErrInvalidFact, "entity of type %q without identifier", ref.Type)
+	}
+	if len(ref.ID) > maxIDLength {
+		return errors.Wrapf(ErrInvalidFact, "entity of type %q with an identifier of %d bytes (at most %d)", ref.Type, len(ref.ID), maxIDLength)
 	}
 	return nil
 }

@@ -89,6 +89,39 @@ func matchSegments(pattern, segments []string) bool {
 	return reachable[len(segments)]
 }
 
+// AllMatcher selects the documents that all its matchers do.
+type AllMatcher struct {
+	Matchers []Matcher
+}
+
+// All selects the documents that all the matchers do.
+func All(matchers ...Matcher) AllMatcher {
+	return AllMatcher{Matchers: matchers}
+}
+
+// Match implements Matcher.
+func (m AllMatcher) Match(doc model.Document) bool {
+	for _, matcher := range m.Matchers {
+		if !matcher.Match(doc) {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate implements Validator.
+func (m AllMatcher) Validate() error {
+	for _, matcher := range m.Matchers {
+		if matcher == nil {
+			return errors.New("all: nil matcher")
+		}
+		if err := validatePart(matcher); err != nil {
+			return errors.Wrap(err, "all")
+		}
+	}
+	return nil
+}
+
 // MetadataMatcher selects documents by their metadata.
 type MetadataMatcher struct {
 	Filter index.Filter
