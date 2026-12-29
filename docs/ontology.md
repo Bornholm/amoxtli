@@ -303,8 +303,9 @@ trouvé ni la ligne de tableau ni la phrase cherchées : la plupart des document
 n'en contiennent pas. Tant qu'il n'a pas été appelé, les
 anciens faits restent.
 
-Les faits sont stockés dans la table `document_facts` du store `ingest/gorm`
-(SQLite ou PostgreSQL). **Ils y sont en clair**, pour être sélectionnés en SQL :
+Les faits sont stockés dans les tables `document_facts` et `fact_entities` du
+store `ingest/gorm` (SQLite ou PostgreSQL). Les noms des entités n'y figurent
+qu'une fois par document, quel que soit le nombre de faits qui les citent. **Ils y sont en clair**, pour être sélectionnés en SQL :
 un store chiffré refuse donc une ontologie, sauf avec `gorm.WithClearFacts()`. Un
 autre store doit implémenter `ontology.Store`.
 

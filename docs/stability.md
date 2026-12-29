@@ -57,8 +57,8 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   filtrables qu'après réindexation ;
 - l'ontologie, **expérimentale** : `ontology` et ses sous-packages,
   `WithOntology`, `Codex.QueryFacts`, `Codex.Entities`, `Codex.RebuildFacts`,
-  `Codex.SuggestOntology`, `WithSearchFacts`, le langage de requête et la table
-  `document_facts`. Les faits sont dérivés des documents : `RebuildFacts` suffit
+  `Codex.SuggestOntology`, `WithSearchFacts`, le langage de requête et les tables
+  `document_facts` et `fact_entities`. Les faits sont dérivés des documents : `RebuildFacts` suffit
   à les refaire après un changement.
 
 ## Changements de comportement à surveiller

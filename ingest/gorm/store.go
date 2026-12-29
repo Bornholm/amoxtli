@@ -106,7 +106,7 @@ func NewStore(db *gorm.DB, funcs ...StoreOptionFunc) *Store {
 	store := &Store{
 		db: db,
 		getDatabase: createGetDatabase(db,
-			&Document{}, &Section{}, &Collection{}, &DocumentBlob{}, &DocumentFact{},
+			&Document{}, &Section{}, &Collection{}, &DocumentBlob{}, &FactEntity{}, &DocumentFact{},
 		),
 	}
 

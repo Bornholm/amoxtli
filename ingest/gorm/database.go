@@ -16,6 +16,11 @@ func createGetDatabase(db *gorm.DB, models ...any) func(ctx context.Context) (*g
 
 	return func(ctx context.Context) (*gorm.DB, error) {
 		migrateOnce.Do(func() {
+			if err := dropFormerFacts(db); err != nil {
+				migrateErr = errors.WithStack(err)
+				return
+			}
+
 			if err := db.AutoMigrate(models...); err != nil {
 				migrateErr = errors.WithStack(err)
 				return
