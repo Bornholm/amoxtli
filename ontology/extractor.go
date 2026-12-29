@@ -13,7 +13,8 @@ import (
 // documents are indexed in parallel.
 type Extractor interface {
 	// Extract calls emit for each fact of the document. The source of the facts
-	// is set by the caller. An error returned by emit must be returned as is.
+	// is set by the caller. An error returned by emit must be returned,
+	// wrapped or not.
 	//
 	// To report values it could not read without failing the document, an
 	// implementation returns Issues once done.
@@ -54,7 +55,8 @@ type Extraction struct {
 }
 
 // Extract runs the extractors on a document. Facts the schema does not allow
-// are reported as issues, and those stated several times are kept once.
+// are reported as issues, and those stated several times are kept once, with
+// the first evidence that tells the section when there is one.
 //
 // It stores nothing: it is also how to try extractors on a corpus.
 func Extract(ctx context.Context, schema *Schema, doc model.Document, extractors ...Extractor) (*Extraction, error) {
@@ -64,7 +66,7 @@ func Extract(ctx context.Context, schema *Schema, doc model.Document, extractors
 	}
 
 	extraction := &Extraction{}
-	known := map[statement]bool{}
+	known := map[statement]int{}
 
 	emit := func(fact Fact) error {
 		if err := ctx.Err(); err != nil {
@@ -80,9 +82,12 @@ func Extract(ctx context.Context, schema *Schema, doc model.Document, extractors
 			return nil
 		}
 
-		if statement := fact.statement(); !known[statement] {
-			known[statement] = true
+		statement := fact.statement()
+		if index, exists := known[statement]; !exists {
+			known[statement] = len(extraction.Facts)
 			extraction.Facts = append(extraction.Facts, fact)
+		} else if kept := &extraction.Facts[index]; kept.Evidence.Section == "" {
+			kept.Evidence = fact.Evidence
 		}
 
 		return nil

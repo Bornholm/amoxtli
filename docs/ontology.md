@@ -132,6 +132,8 @@ peuvent aussi venir [d'un fichier YAML](#configuration-yaml).
 - **Les documents sont lus comme du markdown**, ce que produisent les
   convertisseurs. Du code source ou un autre format balisé donnerait des
   résultats absurdes : écartez-les avec `Match`.
+- **Un titre ou une liste en citation est ignoré**, comme un titre placé dans une
+  liste : ils n'appartiennent pas au plan du document.
 - **Le texte est lu tel qu'affiché**, sans syntaxe markdown. Un texte barré est
   ignoré. Une expression de `Matches` ne franchit pas les limites d'un
   paragraphe et ne voit pas les tableaux.

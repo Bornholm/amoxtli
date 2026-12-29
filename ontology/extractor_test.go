@@ -74,3 +74,40 @@ func TestExtract(t *testing.T) {
 		t.Errorf("expected context.Canceled, got %v", err)
 	}
 }
+
+// TestExtractKeepsTheBestEvidence checks that a fact stated by the metadata and
+// by the text can be traced to the text, whatever the order of the extractors.
+func TestExtractKeepsTheBestEvidence(t *testing.T) {
+	schema, err := NewSchema(Type("Project"), Attribute("status", "Project", KindText))
+	if err != nil {
+		t.Fatalf("unexpected error: %+v", err)
+	}
+
+	doc, err := markdown.Parse([]byte("# Boreal\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %+v", err)
+	}
+	doc.SetSource(&url.URL{Scheme: "file", Path: "/boreal.md"})
+
+	stating := func(section model.SectionID) Extractor {
+		return ExtractorFunc(func(_ context.Context, _ *Schema, _ model.Document, emit func(Fact) error) error {
+			return emit(Fact{
+				Subject: EntityRef{Type: "Project", ID: "boreal"}, Relation: "status", Object: Text("active"),
+				Evidence: Evidence{Section: section},
+			})
+		})
+	}
+
+	for _, order := range [][]Extractor{
+		{stating(""), stating("first"), stating("second")},
+		{stating("first"), stating(""), stating("second")},
+	} {
+		extraction, err := Extract(context.Background(), schema, doc, order...)
+		if err != nil {
+			t.Fatalf("unexpected error: %+v", err)
+		}
+		if len(extraction.Facts) != 1 || extraction.Facts[0].Evidence.Section != "first" {
+			t.Errorf("unexpected facts: %+v", extraction.Facts)
+		}
+	}
+}

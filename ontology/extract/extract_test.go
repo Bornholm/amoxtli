@@ -154,6 +154,7 @@ pages: 1500000
 		{"path without match", extract.SourcePath(`z`), []string{}},
 		{"constant", extract.Const("x", "y"), []string{"x", "y"}},
 		{"first", extract.First(extract.Metadata("missing"), extract.Heading(2)), []string{"A & B & C"}},
+		{"split, a separator in another", extract.Split(extract.Const("a e b et c", "\x00d"), " e ", " et "), []string{"a", "b", "c", "\x00d"}},
 		{"split", extract.Split(extract.Const("a, b/c", "d,,e"), ",", "/"), []string{"a", "b", "c", "d", "e"}},
 		{"field without scope", extract.Field("x"), []string{}},
 	} {

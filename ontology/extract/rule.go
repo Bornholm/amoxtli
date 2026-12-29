@@ -330,9 +330,9 @@ func (r *run) period(record *Record, rule FactRule) (ontology.Period, error) {
 	}
 
 	// An unreadable end is not an absent one: it does not make the fact ongoing.
-	period.To, err = r.date(record, rule.To)
+	period.To = r.readDate(record, end)
 
-	return period, err
+	return period, nil
 }
 
 // date reads the first match of a selector as a date. An unreadable date is
@@ -343,13 +343,17 @@ func (r *run) date(record *Record, selector Selector) (ontology.Date, error) {
 		return ontology.Date{}, err
 	}
 
+	return r.readDate(record, match), nil
+}
+
+func (r *run) readDate(record *Record, match Match) ontology.Date {
 	date, err := r.parseDate(match.Text)
 	if err != nil {
 		r.report(record, match, err)
-		return ontology.Date{}, nil
+		return ontology.Date{}
 	}
 
-	return date, nil
+	return date
 }
 
 func (r *run) parseDate(text string) (ontology.Date, error) {

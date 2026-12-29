@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -65,7 +66,8 @@ type HeadingSelector struct {
 	Level int
 }
 
-// Heading selects the headings of a level, 1 being the main one.
+// Heading selects the headings of a level, 1 being the main one. Those quoted
+// or nested in a list are not headings of the document.
 func Heading(level int) HeadingSelector {
 	return HeadingSelector{Level: level}
 }
@@ -102,7 +104,7 @@ type ListSelector struct {
 
 // ListUnder selects the items of the lists found under a heading with one of the
 // given titles, up to the next heading. The text of an item includes that of
-// the lists nested in it.
+// the lists nested in it. A quoted heading or list is ignored.
 func ListUnder(titles ...string) ListSelector {
 	return ListSelector{Titles: titles}
 }
@@ -281,21 +283,22 @@ func (s SplitSelector) Select(record *Record) ([]Match, error) {
 		return nil, errors.WithStack(err)
 	}
 
-	// Splitting at a separator common to all avoids splitting pieces again.
-	pairs := make([]string, 0, 2*len(s.Separators))
-	for _, separator := range s.Separators {
-		pairs = append(pairs, separator, "\x00")
-	}
-	unify := strings.NewReplacer(pairs...)
+	// The longest first: a separator may contain another one.
+	separators := slices.SortedStableFunc(slices.Values(s.Separators), func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
+	})
 
-	var pieces []Match
-	for _, match := range matches {
-		for piece := range strings.SplitSeq(unify.Replace(match.Text), "\x00") {
-			pieces = appendMatch(pieces, newMatch(piece, match.Start, match.End))
+	for _, separator := range separators {
+		var pieces []Match
+		for _, match := range matches {
+			for piece := range strings.SplitSeq(match.Text, separator) {
+				pieces = appendMatch(pieces, newMatch(piece, match.Start, match.End))
+			}
 		}
+		matches = pieces
 	}
 
-	return pieces, nil
+	return matches, nil
 }
 
 func validateAll(name string, selectors []Selector) error {
