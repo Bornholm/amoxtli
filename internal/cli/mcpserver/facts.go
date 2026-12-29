@@ -28,6 +28,9 @@ type listEntitiesInput struct {
 	Type   string `json:"type,omitempty" jsonschema:"only entities of this type, its subtypes included"`
 	Search string `json:"search,omitempty" jsonschema:"only entities whose name contains this text, ignoring case and accents"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"maximum number of entities (default 50)"`
+
+	Collections []string `json:"collections,omitempty" jsonschema:"only read the documents of these collection labels or IDs"`
+	Filters     []string `json:"filters,omitempty" jsonschema:"only read the documents matching these metadata filters, written as for the search tool"`
 }
 
 type entityResult struct {
@@ -69,21 +72,29 @@ func (s *Server) handleQueryFacts(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 	q.Limit = min(q.Limit, maxFactRows)
 
-	conditions, err := filterexpr.ParseFilters(in.Filters)
-	if err != nil {
-		return nil, nil, err
-	}
-	collections, err := s.rt.ResolveCollections(ctx, in.Collections, false)
+	options, err := s.factOptions(ctx, in.Collections, in.Filters)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	result, err := s.rt.Codex.QueryFacts(ctx, q, amoxtli.FactOptions{Collections: collections, Filter: conditions})
+	result, err := s.rt.Codex.QueryFacts(ctx, q, options)
 	if err != nil {
 		return nil, nil, errors.WithStack(err)
 	}
 
 	return nil, query.Render(result, maxFactEvidence), nil
+}
+
+func (s *Server) factOptions(ctx context.Context, labels, filters []string) (amoxtli.FactOptions, error) {
+	conditions, err := filterexpr.ParseFilters(filters)
+	if err != nil {
+		return amoxtli.FactOptions{}, err
+	}
+	collections, err := s.rt.ResolveCollections(ctx, labels, false)
+	if err != nil {
+		return amoxtli.FactOptions{}, err
+	}
+	return amoxtli.FactOptions{Collections: collections, Filter: conditions}, nil
 }
 
 func (s *Server) handleListEntities(ctx context.Context, _ *mcp.CallToolRequest, in listEntitiesInput) (*mcp.CallToolResult, listEntitiesOutput, error) {
@@ -92,7 +103,12 @@ func (s *Server) handleListEntities(ctx context.Context, _ *mcp.CallToolRequest,
 		limit = defaultFactRows
 	}
 
-	entities, total, err := s.rt.Codex.Entities(ctx, amoxtli.EntityOptions{Type: in.Type, Search: in.Search, Limit: min(limit, maxFactRows)})
+	options, err := s.factOptions(ctx, in.Collections, in.Filters)
+	if err != nil {
+		return nil, listEntitiesOutput{}, err
+	}
+
+	entities, total, err := s.rt.Codex.Entities(ctx, amoxtli.EntityOptions{FactOptions: options, Type: in.Type, Search: in.Search, Limit: min(limit, maxFactRows)})
 	if err != nil {
 		return nil, listEntitiesOutput{}, errors.WithStack(err)
 	}

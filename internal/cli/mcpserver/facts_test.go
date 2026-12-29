@@ -83,6 +83,12 @@ rules:
 		t.Errorf("unexpected entities: %+v", entities)
 	}
 
+	result = call("list_entities", map[string]any{"filters": []string{"extension=none"}})
+	decodeStructured(t, result.StructuredContent, &entities)
+	if entities.Total != 0 {
+		t.Errorf("unexpected entities with a filter: %+v", entities)
+	}
+
 	// A mistake is explained to the agent.
 	result = call("query_facts", map[string]any{"query": `MATCH (d)-[:owns]->(t) RETURN d`})
 	if text, ok := result.Content[0].(*mcp.TextContent); !result.IsError || !ok || !strings.Contains(text.Text, "known: covers") {
