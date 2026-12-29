@@ -51,6 +51,8 @@ type ManagerOptions struct {
 	// It is required for a persistent task runner: a resumed IndexFile task must
 	// still find its staged file after a restart.
 	StagingDir string
+	// Facts, when set, extracts the facts of the indexed documents.
+	Facts *Facts
 }
 
 type ManagerOptionFunc func(opts *ManagerOptions)
@@ -63,6 +65,13 @@ type ManagerOptionFunc func(opts *ManagerOptions)
 func WithManagerStagingDir(dir string) ManagerOptionFunc {
 	return func(opts *ManagerOptions) {
 		opts.StagingDir = dir
+	}
+}
+
+// WithManagerFacts extracts the facts of the documents when they are indexed.
+func WithManagerFacts(facts *Facts) ManagerOptionFunc {
+	return func(opts *ManagerOptions) {
+		opts.Facts = facts
 	}
 }
 
@@ -150,6 +159,7 @@ type Manager struct {
 	taskRunner        task.Runner
 	reranker          Reranker
 	rerankWindow      int
+	facts             *Facts
 
 	// Per-manager staging directory for files awaiting indexing (created
 	// lazily by IndexFile, removed by CleanupTempDir). When stagingDirOverride
@@ -965,7 +975,7 @@ func (m *Manager) Reindex(ctx context.Context) (task.ID, error) {
 func (m *Manager) RegisterHandlers(runner task.Runner) {
 	runner.RegisterTask(TaskTypeIndexFile, m.newIndexFileHandler())
 	runner.RegisterTask(TaskTypeCleanup, NewCleanupHandler(m.index, m.Store, WithCleanupBlobStore(m.blobs)))
-	runner.RegisterTask(TaskTypeReindex, NewReindexHandler(m.Store, m.index, m.maxWordPerSection))
+	runner.RegisterTask(TaskTypeReindex, NewReindexHandler(m.Store, m.index, m.maxWordPerSection, WithReindexHandlerFacts(m.facts)))
 
 	if persistent, ok := runner.(task.PersistentRunner); ok {
 		persistent.RegisterFactory(TaskTypeIndexFile, IndexFileTaskFactory)
@@ -978,6 +988,7 @@ func (m *Manager) newIndexFileHandler() *IndexFileHandler {
 	return NewIndexFileHandler(m.Store, m.fileConverter, m.index, m.maxWordPerSection,
 		WithIndexFileHandlerSourceCode(m.sourceCode),
 		WithIndexFileHandlerImageEnrichment(m.imageEnricher),
+		WithIndexFileHandlerFacts(m.facts),
 	)
 }
 
@@ -1004,6 +1015,7 @@ func NewManager(store Store, idx index.Index, taskRunner task.Runner, funcs ...M
 		blobs:              opts.Blobs,
 		reranker:           opts.Reranker,
 		rerankWindow:       opts.RerankWindow,
+		facts:              opts.Facts,
 		stagingDirOverride: opts.StagingDir,
 	}
 

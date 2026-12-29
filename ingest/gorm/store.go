@@ -19,6 +19,8 @@ type Store struct {
 	getDatabase func(ctx context.Context) (*gorm.DB, error)
 	// cipher, when set, seals document content at rest (see encryption.go).
 	cipher *crypto.Cipher
+	// clearFacts allows facts in an encrypted store, see WithClearFacts.
+	clearFacts bool
 }
 
 // StoreOptionFunc configures a Store at construction time.
@@ -104,7 +106,7 @@ func NewStore(db *gorm.DB, funcs ...StoreOptionFunc) *Store {
 	store := &Store{
 		db: db,
 		getDatabase: createGetDatabase(db,
-			&Document{}, &Section{}, &Collection{}, &DocumentBlob{},
+			&Document{}, &Section{}, &Collection{}, &DocumentBlob{}, &DocumentFact{},
 		),
 	}
 

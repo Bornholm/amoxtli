@@ -12,6 +12,7 @@ import (
 	"github.com/bornholm/amoxtli/internal/stagectx"
 	"github.com/bornholm/amoxtli/markdown/imagetext"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/retrieval"
 	"github.com/bornholm/amoxtli/sourcecode"
 	"github.com/bornholm/amoxtli/task"
@@ -122,6 +123,9 @@ type options struct {
 	// observability wraps the LLM client with the OpenTelemetry decorator so its
 	// calls emit spans and token/latency metrics.
 	observability bool
+	// ontology is the schema of the facts to extract, nil for none.
+	ontology   *ontology.Schema
+	extractors []ontology.Extractor
 }
 
 func defaultOptions() *options {
@@ -201,6 +205,19 @@ func (o *options) clientFor(stage Stage) llm.Client {
 func WithObservability() Option {
 	return func(o *options) {
 		o.observability = true
+	}
+}
+
+// WithOntology extracts facts from the documents when they are indexed, for
+// QueryFacts to answer from. The store must implement ontology.Store, as those
+// of ingest/gorm do.
+//
+// Documents indexed before keep the facts they had, or none: call RebuildFacts
+// after enabling an ontology or changing it.
+func WithOntology(schema *ontology.Schema, extractors ...ontology.Extractor) Option {
+	return func(o *options) {
+		o.ontology = schema
+		o.extractors = extractors
 	}
 }
 

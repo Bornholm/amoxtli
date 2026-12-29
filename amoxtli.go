@@ -53,6 +53,7 @@ type Codex struct {
 	groundingMode     retrieval.GroundingMode
 	orchestrator      *retrieval.Orchestrator
 	answerer          *retrieval.Answerer
+	facts             *ingest.Facts
 	snapshotBoundary  string
 	cancel            context.CancelFunc
 	runnerDone        chan struct{}
@@ -247,6 +248,14 @@ func New(ctx context.Context, funcs ...Option) (*Codex, error) {
 		managerOpts = append(managerOpts, ingest.WithManagerReranker(&reranker), ingest.WithManagerRerankWindow(opts.rerankWindow))
 	}
 
+	facts, err := newFacts(opts, store)
+	if err != nil {
+		return nil, err
+	}
+	if facts != nil {
+		managerOpts = append(managerOpts, ingest.WithManagerFacts(facts))
+	}
+
 	manager := ingest.NewManager(store, idx, taskRunner, managerOpts...)
 	manager.RegisterHandlers(taskRunner)
 
@@ -267,6 +276,7 @@ func New(ctx context.Context, funcs ...Option) (*Codex, error) {
 	codex.store = store
 	codex.blobs = opts.blobs
 	codex.taskRunner = taskRunner
+	codex.facts = facts
 
 	// The fused evidence evaluator (relevance filtering + grounding verdict) is
 	// shared across Search (filtering), CheckGrounding (verdict) and the
@@ -680,6 +690,13 @@ func (c *Codex) Backup(ctx context.Context) (io.ReadCloser, error) {
 func (c *Codex) Restore(ctx context.Context, r io.Reader) error {
 	if err := c.compositeSnapshotable().RestoreSnapshot(ctx, r); err != nil {
 		return errors.WithStack(err)
+	}
+
+	// Facts are derived from the documents, so the snapshot has none.
+	if c.facts != nil {
+		if _, err := c.facts.Rebuild(ctx, c.store); err != nil {
+			return errors.Wrap(err, "documents restored, but not their facts")
+		}
 	}
 
 	return nil

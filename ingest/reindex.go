@@ -92,14 +92,32 @@ type ReindexHandler struct {
 	store             Store
 	index             index.Index
 	maxWordPerSection int
+	facts             *Facts
 }
 
-func NewReindexHandler(store Store, idx index.Index, maxWordPerSection int) *ReindexHandler {
-	return &ReindexHandler{
+// ReindexHandlerOptionFunc configures a ReindexHandler.
+type ReindexHandlerOptionFunc func(h *ReindexHandler)
+
+// WithReindexHandlerFacts extracts again the facts of the documents. A nil value
+// disables it.
+func WithReindexHandlerFacts(facts *Facts) ReindexHandlerOptionFunc {
+	return func(h *ReindexHandler) {
+		h.facts = facts
+	}
+}
+
+func NewReindexHandler(store Store, idx index.Index, maxWordPerSection int, funcs ...ReindexHandlerOptionFunc) *ReindexHandler {
+	handler := &ReindexHandler{
 		store:             store,
 		index:             idx,
 		maxWordPerSection: maxWordPerSection,
 	}
+
+	for _, fn := range funcs {
+		fn(handler)
+	}
+
+	return handler
 }
 
 // Handle implements [task.Handler].
@@ -278,6 +296,12 @@ func (h *ReindexHandler) Handle(ctx context.Context, tsk task.Task, events chan 
 			// Re-index the document (documents already have their collections from the store)
 			if err := h.index.Index(ctx, doc); err != nil {
 				slog.ErrorContext(ctx, "could not index document", slog.Any("error", errors.WithStack(err)))
+			}
+
+			if h.facts != nil {
+				if _, err := h.facts.Refresh(ctx, doc); err != nil {
+					slog.ErrorContext(ctx, "could not refresh the facts of a document", slog.Any("error", errors.WithStack(err)))
+				}
 			}
 
 			// Update progress (30% to 100%)

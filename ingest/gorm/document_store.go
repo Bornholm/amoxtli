@@ -112,6 +112,9 @@ func (s *Store) DeleteDocumentByID(ctx context.Context, ids ...model.DocumentID)
 		if err := deleteBlobReferences(db, documentIDs...); err != nil {
 			return errors.WithStack(err)
 		}
+		if err := deleteFacts(db, documentIDs...); err != nil {
+			return errors.WithStack(err)
+		}
 
 		if err := db.Model(&Document{}).Delete("id in ?", ids).Error; err != nil {
 			return errors.WithStack(err)
@@ -569,6 +572,10 @@ func (s *Store) DeleteDocumentBySource(ctx context.Context, source *url.URL) err
 			return errors.WithStack(err)
 		}
 
+		if err := deleteFacts(db, doc.ID); err != nil {
+			return errors.WithStack(err)
+		}
+
 		if err := db.Select(clause.Associations).Delete(&doc).Error; err != nil {
 			return errors.WithStack(err)
 		}
@@ -704,6 +711,9 @@ func (s *Store) SaveDocuments(ctx context.Context, documents ...model.Document) 
 				// must go with it, or the blob garbage collector would keep
 				// images the new content no longer mentions.
 				if err := deleteBlobReferences(db, existing.ID); err != nil {
+					return errors.WithStack(err)
+				}
+				if err := deleteFacts(db, existing.ID); err != nil {
 					return errors.WithStack(err)
 				}
 

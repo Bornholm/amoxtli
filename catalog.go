@@ -238,6 +238,13 @@ func (c *Codex) UpdateDocumentMetadata(ctx context.Context, id model.DocumentID,
 		}
 	}
 
+	// Facts may be read from the metadata.
+	if c.facts != nil {
+		if _, err := c.facts.RefreshSource(ctx, c.store, document.Source()); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+
 	return nil
 }
 
