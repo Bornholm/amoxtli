@@ -13,6 +13,7 @@ import (
 
 	"github.com/bornholm/amoxtli/markdown"
 	"github.com/bornholm/amoxtli/ontology"
+	"github.com/bornholm/amoxtli/ontology/extract"
 	"github.com/bornholm/amoxtli/ontology/suggest"
 	"github.com/bornholm/amoxtli/ontology/yamlconfig"
 )
@@ -75,7 +76,7 @@ func TestDraft(t *testing.T) {
 	contents["/corpus/README.md"] = "| Project | Manager | From |\n|---|---|---|\n| Boreal | Ada | 2019 |\n| Austral | Ada | 2020 |\n| Zenith | Linus | 2020 |\n| Nadir | Ada | 2021 |\n| Fifth | - | 2021 |\n\n" +
 		"| A | A |\n|---|---|\n| 1 | 2 |\n| 1 | 2 |\n| 1 | 2 |\n| 1 | 2 |\n| 1 | 2 |\n"
 
-	draft := survey(t, contents).Draft(suggest.Options{IgnoredKeys: []string{"email"}})
+	draft := survey(t, contents).Draft(suggest.Options{IgnoredKeys: []string{"Email"}})
 	text, config := checkDraft(t, draft)
 
 	var relations []string
@@ -155,6 +156,27 @@ func FuzzDraft(f *testing.F) {
 
 		checkDraft(t, survey(t, contents).Draft(suggest.Options{}))
 	})
+}
+
+// TestDraftInvalidText checks that a stray byte, which YAML cannot hold, is
+// replaced.
+func TestDraftInvalidText(t *testing.T) {
+	draft := &suggest.Draft{
+		Types: []suggest.Type{{Name: "Page"}},
+		Rules: []suggest.Rule{{Rule: extract.Rule{Name: "stray \xff byte", Subject: extract.Entity("Page", extract.Heading(1))}}},
+	}
+
+	var b strings.Builder
+	if err := yamlconfig.WriteDraft(&b, draft); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	config, err := yamlconfig.Parse(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatalf("%+v\n%s", err, b.String())
+	}
+	if name := config.Rules[0].Name; name != "stray \uFFFD byte" {
+		t.Errorf("unexpected name %q", name)
+	}
 }
 
 // TestDraftExtended checks that the names the model of the documents declares

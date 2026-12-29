@@ -47,7 +47,7 @@ type Options struct {
 	// heading; 0 means 3.
 	MinDocuments int
 	// IgnoredKeys are metadata that tell nothing of the content, such as those an
-	// application attaches to every document.
+	// application attaches to every document, in any case.
 	IgnoredKeys []string
 }
 
@@ -354,7 +354,8 @@ type pendingFact struct {
 }
 
 func (b *builder) ignores(key string) bool {
-	return key == "source" || strings.HasPrefix(key, model.ReservedMetadataPrefix) || slices.Contains(b.options.IgnoredKeys, key)
+	return key == "source" || strings.HasPrefix(key, model.ReservedMetadataPrefix) ||
+		slices.ContainsFunc(b.options.IgnoredKeys, func(ignored string) bool { return strings.EqualFold(ignored, key) })
 }
 
 func (b *builder) ignore(format string, args ...any) {
@@ -725,8 +726,12 @@ var (
 // classify returns the kind of a relation, or why it is not worth one.
 func classify(r *relation) (ontology.Kind, string) {
 	distinct := map[string]bool{}
+	first := ""
 	for _, value := range r.values {
 		if slug := ontology.Slug(value); slug != "" {
+			if len(distinct) == 0 {
+				first = value
+			}
 			distinct[slug] = true
 		}
 	}
@@ -748,7 +753,7 @@ func classify(r *relation) (ontology.Kind, string) {
 	case len(distinct) == 0:
 		return "", "no value"
 	case len(distinct) == 1:
-		return "", fmt.Sprintf("always %q", r.values[0])
+		return "", fmt.Sprintf("always %q", first)
 	case all(isBool):
 		return ontology.KindBool, ""
 	case all(isYear):
@@ -832,10 +837,20 @@ func sortedByCount(values map[string][][]string) []string {
 	})
 }
 
+// symbols spells the symbols that Slug keeps and identifiers refuse: "C", "C++"
+// and "C#" are different columns. A "#" that follows a space, as in "Ticket #",
+// stands for "number" and is dropped.
+var symbols = strings.NewReplacer("-#", "-", "+", "-plus", "#", "-sharp")
+
+// titleWords returns the words of a title.
+func titleWords(title string) []string {
+	return strings.Split(symbols.Replace(ontology.Slug(title)), "-")
+}
+
 // relationName turns a title into an identifier. It avoids the fields every
 // entity has, which would hide the relation in a query.
 func relationName(title string) string {
-	name := identifier(strings.Split(ontology.Slug(title), "-"), "_")
+	name := identifier(titleWords(title), "_")
 	switch name {
 	case "id", "name", "type":
 		return name + "_value"
@@ -844,7 +859,7 @@ func relationName(title string) string {
 }
 
 func typeName(title string) string {
-	words := strings.Split(ontology.Slug(title), "-")
+	words := titleWords(title)
 	for i, word := range words {
 		runes := []rune(word)
 		if len(runes) > 0 {

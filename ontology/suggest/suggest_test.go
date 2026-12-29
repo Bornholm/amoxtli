@@ -79,3 +79,37 @@ func TestGroups(t *testing.T) {
 		})
 	}
 }
+
+// TestColumns checks the names given to the columns of a table.
+func TestColumns(t *testing.T) {
+	survey := &suggest.Survey{}
+	if err := survey.Add(document(t, "/a.md", "| Feature | C | C++ | C# | Ticket # | Owner |\n|---|---|---|---|---|---|\n"+
+		"| Loops | 1 | 2 | 3 | 4 | Ada |\n| Types | 2 | 3 | 4 | 5 | Linus |\n| Macros | 3 | 4 | 5 | 6 | Ada |\n"+
+		"| Traits | 4 | 5 | 6 | 7 | Ada |\n| Tests | 5 | 6 | 7 | 8 | Linus |\n")); err != nil {
+		t.Fatalf("%+v", err)
+	}
+	draft := survey.Draft(suggest.Options{})
+
+	var names []string
+	for _, r := range draft.Relations {
+		names = append(names, r.Name)
+	}
+	slices.Sort(names)
+	if want := []string{"c", "c_plus_plus", "c_sharp", "owner", "ticket"}; !slices.Equal(names, want) {
+		t.Errorf("expected the relations %q, got %q", want, names)
+	}
+}
+
+// TestSingleValue checks that the only value of a key is the one told, rather
+// than a mark standing for none.
+func TestSingleValue(t *testing.T) {
+	survey := &suggest.Survey{}
+	for i, state := range []string{"?", "open", "open", "open"} {
+		if err := survey.Add(document(t, fmt.Sprintf("/%d.md", i), fmt.Sprintf("---\ntitle: T%d\nstate: %q\n---\n", i, state))); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
+	if ignored := survey.Draft(suggest.Options{}).Ignored; !slices.Contains(ignored, `state: always "open"`) {
+		t.Errorf("unexpected reasons: %q", ignored)
+	}
+}
