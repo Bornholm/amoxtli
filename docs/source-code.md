@@ -70,6 +70,13 @@ Exemple complet et exécutable : [`example/sourcecode`](../example/sourcecode/ma
 (indexe une doc Markdown et un fichier Go, puis lance la même requête filtrée
 sur le code seul, la doc seule, puis les deux).
 
+## Faits sur le code
+
+Une recherche trouve des passages. Pour savoir quels fichiers importent un
+paquet, où un symbole est déclaré ou quelles fonctions l'appellent, activez le
+[modèle du code](ontology.md#le-modèle-du-code) de l'ontologie (Go seulement pour
+l'instant).
+
 ## Taille du binaire (⚠ build tags)
 
 Le registre `gotreesitter/grammars` embarque par défaut ses ~206 grammaires

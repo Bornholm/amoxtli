@@ -168,3 +168,52 @@ func TestCLIFactsSuggest(t *testing.T) {
 		t.Errorf("unexpected output: %s", output)
 	}
 }
+
+// TestCLIFactsCode checks that the files of a Go module are related to each
+// other, whether their sources are absolute or not.
+func TestCLIFactsCode(t *testing.T) {
+	for name, relative := range map[string]bool{"absolute": false, "relative": true} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for path, content := range map[string]string{
+				"go.mod":         "module example.net/app // the application\n",
+				"main.go":        "package main\n\nimport \"example.net/app/store\"\n\nfunc main() { store.Open() }\n",
+				"store/store.go": "package store\n\nfunc Open() {}\n",
+			} {
+				path = filepath.Join(root, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			mustRunCLI(t, "-C", root, "init")
+			config, err := os.OpenFile(filepath.Join(root, ".amoxtli", "config.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.WriteString("\nontology:\n  path: ontology.yaml\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, ".amoxtli", "ontology.yaml"), []byte("extends: [documents, code]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			add := []string{"-C", root, "add", filepath.Join(root, "main.go"), filepath.Join(root, "store", "store.go")}
+			if relative {
+				add = append(add, "--base-dir", root)
+			}
+			mustRunCLI(t, add...)
+
+			output := mustRunCLI(t, "-C", root, "facts", "query", `MATCH (a)-[:calls]->(b)<-[:declares]-(f)-[:in_module]->(m) RETURN a, b, m`)
+			if !strings.Contains(output, "example.net/app.main  example.net/app/store.Open  example.net/app ") {
+				t.Errorf("unexpected output: %s", output)
+			}
+		})
+	}
+}

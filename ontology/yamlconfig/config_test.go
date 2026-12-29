@@ -1,11 +1,15 @@
 package yamlconfig_test
 
 import (
+	"context"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/bornholm/amoxtli/index"
+	"github.com/bornholm/amoxtli/markdown"
+	"github.com/bornholm/amoxtli/model"
 	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/ontology/extract"
 	"github.com/bornholm/amoxtli/ontology/yamlconfig"
@@ -111,8 +115,55 @@ func TestParse(t *testing.T) {
 			Facts:   []extract.FactRule{{Relation: "manager", Values: extract.Field("who")}},
 		},
 	}
+	if !reflect.DeepEqual(config.Extractors, []ontology.Extractor{rules}) {
+		t.Errorf("unexpected extractors: %+v", config.Extractors)
+	}
 	if !reflect.DeepEqual(config.Rules, rules) {
 		t.Errorf("expected the rules\n%+v\ngot\n%+v", rules, config.Rules)
+	}
+}
+
+// TestParseModels checks that a file adds to the models it extends.
+func TestParseModels(t *testing.T) {
+	calls := 0
+	places := yamlconfig.WithModel("places",
+		[]ontology.Declaration{ontology.Type("Place")},
+		ontology.ExtractorFunc(func(context.Context, *ontology.Schema, model.Document, func(ontology.Fact) error) error {
+			calls++
+			return nil
+		}),
+	)
+	const rules = "relations: [{name: written_in, from: Document, to: Place}]\n" +
+		"rules: [{name: where, subject: {type: Document, value: {source: true}}, facts: [{relation: written_in, values: {metadata: place}}]}]\n"
+
+	for extends, want := range map[string]struct{ extractors, rules int }{
+		"extends: documents":                      {1, 0},
+		"extends: [documents, places]\n" + rules:  {3, 1},
+		"extends: [places]\ntypes: [{name: Own}]": {1, 0},
+		"extends: []\ntypes: [{name: Own}]":       {0, 0},
+		"extends:\ntypes: [{name: Own}]":          {0, 0},
+		"extends: ''\ntypes: [{name: Own}]":       {0, 0},
+	} {
+		config, err := yamlconfig.Parse(strings.NewReader(extends), places)
+		if err != nil {
+			t.Fatalf("%s: %+v", extends, err)
+		}
+		if len(config.Extractors) != want.extractors || len(config.Rules) != want.rules {
+			t.Errorf("%s: unexpected configuration: %+v", extends, config)
+		}
+		if want.rules == 0 {
+			continue
+		}
+
+		doc, err := markdown.Parse([]byte("---\ntitle: Notes\nplace: Dijon\n---\n"))
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		doc.SetSource(&url.URL{Scheme: "file", Path: "/a.md"})
+		extraction, err := ontology.Extract(context.Background(), config.Schema, doc, config.Extractors...)
+		if err != nil || len(extraction.Facts) != 2 || calls != 1 {
+			t.Errorf("unexpected extraction: %+v, %+v", extraction, err)
+		}
 	}
 }
 
@@ -131,7 +182,10 @@ func TestParseErrors(t *testing.T) {
 		want    string
 	}{
 		{change("subtype_of", "subtypeof"), nil, "subtypeof"},
-		{"extends: books\n" + complete, ontology.ErrInvalidSchema, `unknown model "books"`},
+		{"extends: books\n" + complete, ontology.ErrInvalidSchema, `unknown model "books" (known: documents)`},
+		{"extends: [documents, books]\n" + complete, ontology.ErrInvalidSchema, `unknown model "books"`},
+		{"extends: [documents, documents]\n" + complete, ontology.ErrInvalidSchema, "given twice"},
+		{"extends: {documents: true}\n" + complete, nil, "cannot unmarshal"},
 		{"extends: documents\ntypes: [{name: Topic}]\n", ontology.ErrInvalidSchema, "declared twice"},
 		{change("kind: number", "kind: entity"), ontology.ErrInvalidSchema, "among the relations"},
 		{change("to: Software", "to: Planet"), ontology.ErrInvalidSchema, "Planet"},
