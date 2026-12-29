@@ -7,50 +7,37 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/bornholm/amoxtli/ontology/code"
 )
 
 // findGoModules returns a function reading the module of a file in the go.mod
 // above it. The path of a source is either absolute or relative to a base
-// directory (see "add --base-dir"), which is not kept: it is then looked for in
-// the root of the workspace.
-//
-// What it finds is remembered: a go.mod added later is only seen by the next
-// process.
+// directory (see "add --base-dir"), which is not kept. The root of the workspace
+// is tried first: a relative path must not lead out of it.
 func findGoModules(root string) func(source *url.URL) (code.GoModule, bool) {
-	var known sync.Map
-
 	return func(source *url.URL) (code.GoModule, bool) {
-		if source.Scheme != "file" {
+		if source.Scheme != "file" || source.Host != "" {
 			return code.GoModule{}, false
 		}
 
-		directory := path.Dir(source.Path)
-		found, exists := known.Load(directory)
-		if !exists {
-			modulePath, moduleRoot := goModule("", directory)
-			if modulePath == "" && root != "" {
-				modulePath, moduleRoot = goModule(root, directory)
+		for _, base := range []string{root, ""} {
+			// The file tells whether it is the right base: directories with the
+			// same name are common.
+			if info, err := os.Stat(filepath.Join(base, filepath.FromSlash(source.Path))); err != nil || info.IsDir() {
+				continue
 			}
-			found = code.GoModule{Path: modulePath, Root: &url.URL{Scheme: "file", Path: moduleRoot}}
-			known.Store(directory, found)
+			modulePath, moduleRoot := goModule(base, path.Dir(source.Path))
+			return code.GoModule{Path: modulePath, Root: &url.URL{Scheme: "file", Path: moduleRoot}}, modulePath != ""
 		}
 
-		module := found.(code.GoModule)
-
-		return module, module.Path != ""
+		return code.GoModule{}, false
 	}
 }
 
 // goModule returns the path of the innermost module holding a directory, and
 // the directory of its go.mod, both slash-separated and relative to base.
 func goModule(base, directory string) (modulePath, moduleRoot string) {
-	if info, err := os.Stat(filepath.Join(base, filepath.FromSlash(directory))); err != nil || !info.IsDir() {
-		return "", ""
-	}
-
 	for {
 		content, err := os.ReadFile(filepath.Join(base, filepath.FromSlash(directory), "go.mod"))
 		if err == nil {

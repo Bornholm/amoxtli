@@ -313,7 +313,8 @@ amoxtli facts query 'MATCH (p)-[r:responsable]->(qui) WHERE at(r, "2019") RETURN
 Pour commencer sans rien écrire, `extends: [documents, code]` suffit comme
 contenu du fichier : il donne les faits sur les
 [documents](ontology.md#le-modèle-des-documents) et sur le
-[code Go](ontology.md#le-modèle-du-code). Le module d'un fichier est lu dans le
+[code Go](ontology.md#le-modèle-du-code), si `indexing.code` est actif, comme
+c'est le cas par défaut. Le module d'un fichier est lu dans le
 `go.mod` au-dessus de lui. Avec `--base-dir`, il n'est trouvé que si ce dossier
 est la racine de l'espace de travail.
 

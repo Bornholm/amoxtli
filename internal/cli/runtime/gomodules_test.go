@@ -11,6 +11,7 @@ func TestFindGoModules(t *testing.T) {
 	root := t.TempDir()
 	for path, content := range map[string]string{
 		"go.mod":           "// Not a module line.\nmodule   \"example.net/app\"\n\ngo 1.27\n",
+		"main.go":          "",
 		"store/x.go":       "",
 		"tools/go.mod":     "module example.net/tools // some tools\n",
 		"tools/gen/x.go":   "",
@@ -36,15 +37,31 @@ func TestFindGoModules(t *testing.T) {
 		{"file", slashed + "/store/x.go", "example.net/app", slashed},
 		{"file", slashed + "/tools/gen/x.go", "example.net/tools", slashed + "/tools"},
 		{"file", "/broken/inside.go", "", ""},
-		{"file", "/elsewhere/x.go", "", ""},
+		// Relative to another directory.
+		{"file", "/other.go", "", ""},
+		{"file", "/store/other.go", "", ""},
 		{"https", "/store/x.go", "", ""},
 	} {
-		// Twice: what was found is remembered.
-		for range 2 {
-			module, ok := find(&url.URL{Scheme: tc.scheme, Path: tc.path})
-			if ok != (tc.module != "") || module.Path != tc.module || (ok && module.Root.Path != tc.moduleRoot) {
-				t.Errorf("%s: expected %q in %q, got %+v", tc.path, tc.module, tc.moduleRoot, module)
-			}
+		module, ok := find(&url.URL{Scheme: tc.scheme, Path: tc.path})
+		if ok != (tc.module != "") || module.Path != tc.module || (ok && module.Root.Path != tc.moduleRoot) {
+			t.Errorf("%s: expected %q in %q, got %+v", tc.path, tc.module, tc.moduleRoot, module)
 		}
+	}
+
+	if module, ok := find(&url.URL{Scheme: "file", Host: "host", Path: "/store/x.go"}); ok {
+		t.Errorf("unexpected module on another host: %+v", module)
+	}
+
+	// A path relative to the workspace wins over the same one from the root of
+	// the machine, here that of another module.
+	inner := filepath.Join(root, root, "tools", "gen")
+	if err := os.MkdirAll(inner, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inner, "x.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if module, ok := find(&url.URL{Scheme: "file", Path: slashed + "/tools/gen/x.go"}); !ok || module.Path != "example.net/app" {
+		t.Errorf("unexpected module: %+v", module)
 	}
 }

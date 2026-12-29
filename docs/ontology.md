@@ -252,6 +252,9 @@ MATCH (m)-[:member_of]->({name: "example.net/app/store.Store"}) RETURN m.short_n
 - **Une conversion vers un type d'un autre fichier** (`time.Duration(n)`) compte
   comme un appel. Ajoutez `kind: "function"` pour l'écarter, quand le symbole est
   dans le corpus.
+- **Un paquet au nom courant** (`errors`, `sort`, `time`) est reconnu dans une
+  question posée avec [`WithSearchFacts`](#avec-une-recherche), même quand elle
+  parle d'autre chose.
 - **Le volume est important** : environ 70 faits par fichier, dont 30 appels.
 
 ### Une ébauche tirée du corpus
