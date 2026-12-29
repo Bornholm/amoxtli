@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"unicode/utf8"
 
 	"github.com/bornholm/amoxtli"
 	"github.com/bornholm/amoxtli/index/filterexpr"
@@ -138,10 +139,13 @@ func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAb
 	remaining := budget / 2
 	size := func(value any) (int, error) {
 		encoded, err := json.Marshal(value)
-		return len(encoded), errors.WithStack(err)
+		// In characters, as the content of the sections.
+		return utf8.RuneCount(encoded), errors.WithStack(err)
 	}
 
 	kept := make([]query.RenderedAbout, 0, len(about))
+	// sources holds the facts of each entity kept.
+	sources := make([][]query.RenderedFact, 0, len(about))
 	for _, e := range about {
 		header := e
 		header.Facts = []query.RenderedFact{}
@@ -150,10 +154,11 @@ func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAb
 			return nil, 0, err
 		}
 		if length > remaining {
-			break
+			continue
 		}
 		remaining -= length
 		kept = append(kept, header)
+		sources = append(sources, e.Facts)
 	}
 
 	for rank := 0; ; rank++ {
@@ -161,10 +166,10 @@ func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAb
 		for i := range kept {
 			// A fact is only kept after the previous ones, which come first for
 			// a reason.
-			if len(kept[i].Facts) != rank || rank >= len(about[i].Facts) {
+			if len(kept[i].Facts) != rank || rank >= len(sources[i]) {
 				continue
 			}
-			length, err := size(about[i].Facts[rank])
+			length, err := size(sources[i][rank])
 			if err != nil {
 				return nil, 0, err
 			}
@@ -172,7 +177,7 @@ func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAb
 				continue
 			}
 			remaining -= length
-			kept[i].Facts = append(kept[i].Facts, about[i].Facts[rank])
+			kept[i].Facts = append(kept[i].Facts, sources[i][rank])
 			added = true
 		}
 		if !added {

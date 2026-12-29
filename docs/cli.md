@@ -324,7 +324,8 @@ documents dont les faits sont lus.
 requête nomme, au plus 10 par entité (voir
 [docs/ontology.md](ontology.md#avec-une-recherche)). Côté MCP, c'est le paramètre
 `facts` de `search` : les faits y occupent au plus la moitié de
-`mcp.max_content_chars`, et `total` indique s'il en reste.
+`mcp.max_content_chars`, `total` indique s'il en reste, et
+`omitted_entities` combien d'entités n'ont pas tenu dans la réponse.
 
 ### Métadonnées de fichier
 

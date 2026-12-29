@@ -138,6 +138,14 @@ func TestShareWithFacts(t *testing.T) {
 		}
 	}
 
+	// An entity too long to fit does not take the next ones, nor their facts,
+	// with it, and characters are counted rather than bytes.
+	long := query.RenderedAbout{Entity: query.RenderedEntity{ID: strings.Repeat("l", 3000)}}
+	short := query.RenderedAbout{Entity: query.RenderedEntity{ID: strings.Repeat("é", 1500)}, Facts: []query.RenderedFact{{Relation: "short"}}, Total: 1}
+	if kept, _, _ := shareWithFacts([]query.RenderedAbout{long, short}, 4000); len(kept) != 1 || len(kept[0].Facts) != 1 || kept[0].Facts[0].Relation != "short" {
+		t.Errorf("unexpected share after a long entity: %+v", kept)
+	}
+
 	// Too small a budget, and none.
 	if kept, left, _ := shareWithFacts(about, 20); len(kept) != 0 || left != 20 {
 		t.Errorf("unexpected share of a small budget: %d entities, %d left", len(kept), left)

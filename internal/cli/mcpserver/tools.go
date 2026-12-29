@@ -67,6 +67,9 @@ type searchOutput struct {
 	Rounds    int              `json:"rounds,omitempty"`
 	// Facts are those about the entities named by the query, when asked for.
 	Facts []query.RenderedAbout `json:"facts,omitempty"`
+	// OmittedEntities counts the entities named by the query whose facts did
+	// not fit the response at all.
+	OmittedEntities int `json:"omitted_entities,omitempty"`
 }
 
 type fetchSectionsInput struct {
@@ -165,7 +168,7 @@ func (s *Server) registerTools(iterative, groundingEnabled bool) {
 	}
 
 	if s.rt.Codex.Ontology() != nil {
-		searchDescription += " With facts set to true, the facts known about the entities the query names come along, those relating several of them first; total tells when there are more, which query_facts returns."
+		searchDescription += " With facts set to true, the facts known about the entities the query names come along, those relating several of them first; total tells when there are more, and omitted_entities how many entities were left out: query_facts returns them."
 	}
 
 	mcp.AddTool(s.mcp, &mcp.Tool{
@@ -337,6 +340,7 @@ func (s *Server) handleSearch(iterative, groundingEnabled bool) mcp.ToolHandlerF
 			if out.Facts, budget, err = shareWithFacts(query.RenderAbout(result.Facts, maxSearchFactEvidence), s.maxContentChars); err != nil {
 				return nil, searchOutput{}, err
 			}
+			out.OmittedEntities = len(result.Facts) - len(out.Facts)
 			out.Results, err = s.renderResults(ctx, result.Results, maxSections, budget)
 			if err != nil {
 				return nil, searchOutput{}, err
@@ -359,6 +363,7 @@ func (s *Server) handleSearch(iterative, groundingEnabled bool) mcp.ToolHandlerF
 			if out.Facts, budget, err = shareWithFacts(query.RenderAbout(page.Facts, maxSearchFactEvidence), s.maxContentChars); err != nil {
 				return nil, searchOutput{}, err
 			}
+			out.OmittedEntities = len(page.Facts) - len(out.Facts)
 			out.Results, err = s.renderResults(ctx, page.Results, maxSections, budget)
 			if err != nil {
 				return nil, searchOutput{}, err
