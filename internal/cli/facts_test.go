@@ -51,6 +51,10 @@ func TestCLIFacts(t *testing.T) {
 		t.Errorf("expected to be told about ontology.path, got %v: %s", err, output)
 	}
 
+	if _, err := runCLI(t, "-C", root, "search", "--facts", "Boreal"); err == nil || !strings.Contains(err.Error(), "ontology.path") {
+		t.Errorf("expected to be told about ontology.path, got %v", err)
+	}
+
 	// Enabled on a corpus already indexed.
 	config := filepath.Join(root, ".amoxtli", "config.yaml")
 	content, err := os.ReadFile(config)
@@ -82,6 +86,21 @@ func TestCLIFacts(t *testing.T) {
 	}
 	if result.Total != 1 || result.Rows[0].Values[0] != "Boreal" || result.Rows[0].Evidence[0].Section == "" {
 		t.Errorf("unexpected result: %+v", result)
+	}
+
+	const question = "What does boreal do with postgres?"
+	if output := mustRunCLI(t, "-C", root, "search", "--facts", question); !strings.Contains(output, "Boreal uses PostgreSQL") {
+		t.Errorf("unexpected output: %s", output)
+	}
+	if output := mustRunCLI(t, "-C", root, "search", question); strings.Contains(output, "Boreal uses PostgreSQL") {
+		t.Errorf("unexpected output without --facts: %s", output)
+	}
+	var searched searchOutput
+	if err := json.Unmarshal([]byte(mustRunCLI(t, "-C", root, "--json", "search", "--facts", question)), &searched); err != nil {
+		t.Fatal(err)
+	}
+	if len(searched.Facts) != 2 || searched.Facts[0].Mention != "boreal" || searched.Facts[1].Facts[0].Evidence[0].Section == "" {
+		t.Errorf("unexpected facts: %+v", searched.Facts)
 	}
 
 	if output := mustRunCLI(t, "-C", root, "facts", "entities", "--type", "Software"); !strings.Contains(output, "postgresql") || strings.Contains(output, "Boreal") {

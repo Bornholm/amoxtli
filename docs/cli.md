@@ -255,7 +255,7 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 | `init [--force]` | Initialise l'espace de travail |
 | `add <fichier>... [-c collection] [--meta k=v] [--base-dir d] [--no-wait] [--no-ignore] [--no-file-metadata] [--timeout d]` | Indexe des fichiers |
 | `sync <dir> [-c collection] [--filter glob] [--base-dir d] [--dry-run] [--no-wait] [--no-ignore] [--no-file-metadata] [--timeout d]` | Synchronise l'index avec une arborescence (indexe, ignore l'inchangé, supprime les disparus) |
-| `search <requête> [-n N] [-c coll] [--filter k=v] [--cursor c] [--deep] [--no-content]` | Recherche (—`--deep` = itérative LLM) |
+| `search <requête> [-n N] [-c coll] [--filter k=v] [--cursor c] [--deep] [--facts] [--no-content]` | Recherche (—`--deep` = itérative LLM) |
 | `doc list\|show\|delete` | Inspecte et supprime des documents (suppression par lot via filtres) |
 | `facts suggest\|query\|entities\|schema\|rebuild` | Interroge les [faits](#faits) extraits des documents |
 | `collection create\|list\|show\|rename\|describe\|stats\|delete` | Gère les collections |
@@ -319,6 +319,12 @@ un fichier existant.
 donné aucun fait : c'est le moyen de mettre au point une règle. `query` et
 `entities` acceptent `-c/--collection` et `--filter`, qui restreignent les
 documents dont les faits sont lus.
+
+`search --facts` affiche avant les résultats les faits sur les entités que la
+requête nomme, au plus 10 par entité (voir
+[docs/ontology.md](ontology.md#avec-une-recherche)). Côté MCP, c'est le paramètre
+`facts` de `search` : les faits y occupent au plus la moitié de
+`mcp.max_content_chars`, et `total` indique s'il en reste.
 
 ### Métadonnées de fichier
 
@@ -473,6 +479,7 @@ amoxtli init
 amoxtli add --meta topic=go ./docs/*.md
 amoxtli search "modèle de concurrence" -n 3
 amoxtli search --deep "comment fonctionne le grounding ?"   # nécessite llm.chat
+amoxtli search --facts "quels projets utilisent PostgreSQL ?"  # avec les faits sur les entités citées, nécessite une ontologie
 ```
 
 ## Serveur MCP

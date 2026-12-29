@@ -12,6 +12,7 @@ import (
 	"github.com/bornholm/amoxtli/index/filterexpr"
 	"github.com/bornholm/amoxtli/ingest"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology/query"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pkg/errors"
 )
@@ -26,6 +27,7 @@ type searchInput struct {
 	// call, when an excerpt of a document is not enough to answer.
 	MaxSectionsPerResult int      `json:"max_sections_per_result,omitempty" jsonschema:"maximum number of sections returned per matched document (defaults to the server setting); the omitted ones remain reachable through fetch_sections"`
 	Filters              []string `json:"filters,omitempty" jsonschema:"metadata filter expressions (key=value, key!=value, key>=value..., key? if the key is set, !key if it is not), e.g. type=code, language=go, or !type for documents carrying no type. Every operator except !key requires the key to be present, so key!=value never matches a document lacking the key"`
+	Facts                bool     `json:"facts,omitempty" jsonschema:"also return the facts known about the entities the query names; only where the query_facts tool is available"`
 }
 
 type sectionResult struct {
@@ -63,6 +65,8 @@ type searchOutput struct {
 	Results   []documentResult `json:"results"`
 	Grounding *groundingResult `json:"grounding,omitempty"`
 	Rounds    int              `json:"rounds,omitempty"`
+	// Facts are those about the entities named by the query, when asked for.
+	Facts []query.RenderedAbout `json:"facts,omitempty"`
 }
 
 type fetchSectionsInput struct {
@@ -158,6 +162,10 @@ func (s *Server) registerTools(iterative, groundingEnabled bool) {
 	// an amoxtli://images/<hash> reference the agent can dereference.
 	if s.rt.Codex.Blobs() != nil {
 		searchDescription += " Section contents may reference images as amoxtli://images/<hash>: pass that URI to fetch_image to get the image itself."
+	}
+
+	if s.rt.Codex.Ontology() != nil {
+		searchDescription += " With facts set to true, the facts known about the entities the query names come along, those relating several of them first; total tells when there are more, which query_facts returns."
 	}
 
 	mcp.AddTool(s.mcp, &mcp.Tool{
@@ -310,6 +318,13 @@ func (s *Server) handleSearch(iterative, groundingEnabled bool) mcp.ToolHandlerF
 			opts = append(opts, amoxtli.WithSearchFilter(conditions...))
 		}
 
+		if in.Facts {
+			if s.rt.Codex.Ontology() == nil {
+				return nil, searchOutput{}, errors.New("this workspace has no ontology, hence no facts: search without the facts parameter")
+			}
+			opts = append(opts, amoxtli.WithSearchFacts(maxSearchFacts))
+		}
+
 		out := searchOutput{}
 
 		if iterative {
@@ -318,7 +333,11 @@ func (s *Server) handleSearch(iterative, groundingEnabled bool) mcp.ToolHandlerF
 				return nil, searchOutput{}, errors.WithStack(err)
 			}
 
-			out.Results, err = s.renderResults(ctx, result.Results, maxSections)
+			var budget int
+			if out.Facts, budget, err = shareWithFacts(query.RenderAbout(result.Facts, maxSearchFactEvidence), s.maxContentChars); err != nil {
+				return nil, searchOutput{}, err
+			}
+			out.Results, err = s.renderResults(ctx, result.Results, maxSections, budget)
 			if err != nil {
 				return nil, searchOutput{}, err
 			}
@@ -336,7 +355,11 @@ func (s *Server) handleSearch(iterative, groundingEnabled bool) mcp.ToolHandlerF
 				return nil, searchOutput{}, errors.WithStack(err)
 			}
 
-			out.Results, err = s.renderResults(ctx, page.Results, maxSections)
+			var budget int
+			if out.Facts, budget, err = shareWithFacts(query.RenderAbout(page.Facts, maxSearchFactEvidence), s.maxContentChars); err != nil {
+				return nil, searchOutput{}, err
+			}
+			out.Results, err = s.renderResults(ctx, page.Results, maxSections, budget)
 			if err != nil {
 				return nil, searchOutput{}, err
 			}
@@ -549,7 +572,9 @@ func shareBudget(lengths []int, budget int) []int {
 	return allowed
 }
 
-func (s *Server) renderResults(ctx context.Context, results []*index.SearchResult, maxSections int) ([]documentResult, error) {
+// renderResults renders the results of a search, with at most budget characters
+// of content (0 for no limit).
+func (s *Server) renderResults(ctx context.Context, results []*index.SearchResult, maxSections, budget int) ([]documentResult, error) {
 	// Trim before fetching: the sections left out are neither read from the
 	// store nor rendered, so the bound saves the work as well as the bytes.
 	kept := make([][]model.SectionID, 0, len(results))
@@ -583,7 +608,7 @@ func (s *Server) renderResults(ctx context.Context, results []*index.SearchResul
 		lengths = append(lengths, len([]rune(contents[id])))
 	}
 
-	allowed := shareBudget(lengths, s.maxContentChars)
+	allowed := shareBudget(lengths, budget)
 	next := 0
 
 	rendered := make([]documentResult, 0, len(results))
