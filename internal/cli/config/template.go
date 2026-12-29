@@ -251,8 +251,9 @@ mcp:
 
 # Facts extracted from the documents, to be queried with "amoxtli facts" and the
 # query_facts MCP tool. The file, relative to this directory, declares the types,
-# the relations and the extraction rules: see docs/ontology.md. After changing
-# it, run "amoxtli facts rebuild".
+# the relations and the extraction rules: see docs/ontology.md. A single line,
+# "extends: [documents, code]", is enough to start with. After changing it, run
+# "amoxtli facts rebuild".
 #
 # ontology:
 #   path: ontology.yaml

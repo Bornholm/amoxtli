@@ -79,6 +79,24 @@ un document et rend les faits, avec les anomalies : faits refusés par le schém
 et valeurs illisibles. Rien n'est enregistré, ce qui permet d'essayer un
 extracteur sur un corpus.
 
+Rien ne limite un extracteur au markdown : il reçoit le document, ses
+métadonnées et son contenu. Celui d'un `docker-compose.yaml`, par exemple :
+
+```go
+services := ontology.ExtractorFunc(func(ctx context.Context, schema *ontology.Schema, doc model.Document, emit func(ontology.Fact) error) error {
+    if path.Base(doc.Source().Path) != "docker-compose.yaml" {
+        return nil // chaque extracteur choisit ses documents
+    }
+    // … lire doc.Content(), puis pour chaque service :
+    return emit(ontology.Fact{Subject: application, Relation: "service", Object: service})
+})
+
+codex, err := amoxtli.New(ctx, /* … */ amoxtli.WithOntology(schema, services, rules))
+```
+
+Un extracteur ne voit qu'un document à la fois. Ce qui relie deux documents
+apparaît à l'interrogation, quand ils nomment la même entité.
+
 La source d'un fait est toujours celle du document lu, quoi qu'en dise
 l'extracteur : c'est elle qui permet de supprimer le fait avec son document et
 de savoir qui peut le lire.
@@ -149,7 +167,7 @@ peuvent aussi venir [d'un fichier YAML](#configuration-yaml).
 
 ## Partir d'un modèle existant
 
-Deux points de départ évitent la page blanche. Aucun n'utilise de LLM.
+Trois points de départ évitent la page blanche. Aucun n'utilise de LLM.
 
 ### Le modèle des documents
 
@@ -169,8 +187,9 @@ schema, err := ontology.NewSchema(append(documents.Declarations(), mesDeclaratio
 codex, err := amoxtli.New(ctx, /* … */ amoxtli.WithOntology(schema, documents.Rules(), mesRegles))
 ```
 
-En YAML, `extends: documents` en tête du fichier. Les déclarations du fichier s'y
-ajoutent, sans pouvoir reprendre les mêmes noms.
+En YAML, `extends: documents` en tête du fichier, ou une liste pour réunir
+plusieurs modèles. Les déclarations du fichier s'y ajoutent, sans pouvoir
+reprendre les mêmes noms.
 
 ```cypher
 MATCH (d:Document)-[:topic]->({name: "Kubernetes"}) WHERE d.date > "2023" RETURN d.title, d.date
@@ -180,6 +199,60 @@ MATCH (d:Document)-[:cites]->(:Document {title: "Architecture"}) RETURN d.title
 Un document est identifié par son URL, car plusieurs peuvent porter le même
 titre : cherchez-le par `title`, pas par `name`. Ce modèle ne sait rien du métier :
 il ne dira pas quels projets sont ceux d'un client.
+
+### Le modèle du code
+
+Le package `ontology/code` décrit le code source, à condition qu'il soit
+[indexé comme tel](source-code.md) :
+
+| Relation | Sens |
+|---|---|
+| `(File)-[:in_module]->(Module)`, `(File)-[:in_package]->(Package)` | où se trouve le fichier |
+| `(File)-[:imports]->(Package)` | un import |
+| `(File)-[:declares]->(Symbol)` | une fonction, une méthode, un type, une variable ou une constante |
+| `(Symbol)-[:member_of]->(Symbol)` | le type d'une méthode |
+| `(Symbol)-[:calls]->(Symbol)` | un appel |
+| `path`, `short_name`, `kind` | attributs : le chemin d'un fichier, le nom court et la nature d'un symbole |
+
+```go
+modules := code.GoModules(code.GoModule{Path: "example.net/app", Root: racine}) // l'URL du dossier du go.mod
+
+schema, err := ontology.NewSchema(append(documents.Declarations(), code.Declarations()...)...)
+codex, err := amoxtli.New(ctx, /* … */
+    amoxtli.WithSourceCode(sourcecode.DefaultRegistry()),
+    amoxtli.WithOntology(schema, documents.Rules(), code.Extractor(code.Go(modules))))
+```
+
+En YAML avec la CLI : `extends: [documents, code]`.
+
+```cypher
+// Où est déclaré Open ?
+MATCH (f)-[:declares]->(s {short_name: "Open"}) RETURN f, s
+// Qui appelle les fonctions qui appellent store.Open ?
+MATCH (a)-[:calls]->(b)-[:calls]->({name: "example.net/app/store.Open"}) RETURN a, b
+// Les méthodes d'un type
+MATCH (m)-[:member_of]->({name: "example.net/app/store.Store"}) RETURN m.short_name
+```
+
+À savoir :
+
+- **Un symbole porte son nom complet**, casse comprise :
+  `example.net/app/store.Store.Close`. Le nom court n'est pas unique :
+  cherchez-le par `short_name`.
+- **Seul Go est lu pour l'instant.** Un autre langage s'ajoute en implémentant
+  `code.Language`.
+- **Le module n'est pas écrit dans les fichiers Go** : l'application le donne, la
+  CLI le lit dans `go.mod`. Sans lui, un paquet porte le nom de son dossier et
+  n'est pas relié aux fichiers qui l'importent.
+- **Rien n'est compilé.** Un appel de méthode n'est relevé que si le fichier dit le
+  type de la valeur : paramètre, variable créée avec un type explicite, champ
+  d'une structure du même fichier. Sur trois projets comparés au compilateur,
+  cela donne de 81 à 86 % des appels. Les autres manquent : une réponse vide ne
+  prouve pas qu'une fonction est inutilisée.
+- **Une conversion vers un type d'un autre fichier** (`time.Duration(n)`) compte
+  comme un appel. Ajoutez `kind: "function"` pour l'écarter, quand le symbole est
+  dans le corpus.
+- **Le volume est important** : environ 70 faits par fichier, dont 30 appels.
 
 ### Une ébauche tirée du corpus
 
@@ -342,8 +415,13 @@ la recherche, c'est à l'application de fournir le filtre de l'utilisateur.
 
 Le package `ontology/yamlconfig` construit le schéma et les règles depuis un
 fichier. C'est ce qu'utilise la CLI ([docs/cli.md](cli.md#faits)). Il n'ajoute
-rien à l'API Go, et ne couvre pas les résolveurs, extracteurs ou sélecteurs
-écrits par une application.
+rien à l'API Go, et ne couvre pas les résolveurs ou sélecteurs écrits par une
+application. Ses extracteurs, elle peut les proposer dans `extends` :
+
+```go
+config, err := yamlconfig.Parse(file, yamlconfig.WithModel("compose", declarations, services))
+codex, err := amoxtli.New(ctx, /* … */ amoxtli.WithOntology(config.Schema, config.Extractors...))
+```
 
 ```yaml
 types:

@@ -310,6 +310,18 @@ amoxtli facts query 'MATCH (p:Projet)-[:client]->({name: "Acme"}) RETURN p'
 amoxtli facts query 'MATCH (p)-[r:responsable]->(qui) WHERE at(r, "2019") RETURN p, qui'
 ```
 
+Pour commencer sans rien écrire, `extends: [documents, code]` suffit comme
+contenu du fichier : il donne les faits sur les
+[documents](ontology.md#le-modèle-des-documents) et sur le
+[code Go](ontology.md#le-modèle-du-code). Le module d'un fichier est lu dans le
+`go.mod` au-dessus de lui. Avec `--base-dir`, il n'est trouvé que si ce dossier
+est la racine de l'espace de travail.
+
+```bash
+amoxtli facts query 'MATCH (f)-[:declares]->(s {short_name: "Open"}) RETURN f, s'
+amoxtli facts query 'MATCH (a)-[:calls]->({name: "example.net/app/store.Open"}) RETURN a'
+```
+
 `facts suggest` propose une ontologie à relire et à renommer, d'après ce que les
 documents ont en commun (voir
 [docs/ontology.md](ontology.md#une-ébauche-tirée-du-corpus)). Elle n'écrase jamais

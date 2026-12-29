@@ -21,6 +21,7 @@ import (
 	"github.com/bornholm/amoxtli/internal/cli/workspace"
 	"github.com/bornholm/amoxtli/llmx"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology/code"
 	"github.com/bornholm/amoxtli/ontology/yamlconfig"
 	"github.com/bornholm/amoxtli/retrieval"
 	"github.com/bornholm/amoxtli/retrieval/indecisrel"
@@ -226,11 +227,11 @@ func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, comm
 	}
 
 	if cfg.Ontology.Path != "" {
-		ontology, err := loadOntology(ws.Resolve(cfg.Ontology.Path))
+		ontology, err := loadOntology(ws, cfg.Ontology.Path)
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, amoxtli.WithOntology(ontology.Schema, ontology.Rules))
+		opts = append(opts, amoxtli.WithOntology(ontology.Schema, ontology.Extractors...))
 	}
 
 	codex, err := amoxtli.New(ctx, opts...)
@@ -243,14 +244,18 @@ func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, comm
 	return rt, nil
 }
 
-func loadOntology(path string) (*yamlconfig.Config, error) {
+func loadOntology(ws *workspace.Workspace, path string) (*yamlconfig.Config, error) {
+	path = ws.Resolve(path)
+
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not open the ontology")
 	}
 	defer file.Close()
 
-	ontology, err := yamlconfig.Parse(file)
+	ontology, err := yamlconfig.Parse(file,
+		yamlconfig.WithModel("code", code.Declarations(), code.Extractor(code.Go(findGoModules(ws.Root)))),
+	)
 
 	return ontology, errors.Wrapf(err, "could not load the ontology %s", path)
 }

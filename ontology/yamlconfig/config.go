@@ -6,6 +6,9 @@ package yamlconfig
 import (
 	"bytes"
 	"io"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/bornholm/amoxtli/index/filterexpr"
 	"github.com/bornholm/amoxtli/ontology"
@@ -15,17 +18,56 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config is an ontology with the rules that read its facts.
+// Config is an ontology with what reads its facts.
 type Config struct {
 	Schema *ontology.Schema
-	Rules  extract.Rules
+	// Extractors are those of the models the file extends, then its rules.
+	Extractors []ontology.Extractor
+	// Rules are those of the file alone.
+	Rules extract.Rules
 }
 
-// documentsModel names the model of ontology/documents in extends.
-const documentsModel = "documents"
+// Option configures Parse.
+type Option func(p *parser)
+
+// WithModel names a model that a file may extend: what it declares, and what
+// reads its facts. It replaces the one with the same name. "documents" is always
+// there, see ontology/documents.
+func WithModel(name string, declarations []ontology.Declaration, extractors ...ontology.Extractor) Option {
+	return func(p *parser) {
+		p.models[name] = model{declarations, extractors}
+	}
+}
+
+type parser struct {
+	models map[string]model
+}
+
+type model struct {
+	declarations []ontology.Declaration
+	extractors   []ontology.Extractor
+}
+
+// names is one name or a list.
+type names []string
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (n *names) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.SequenceNode {
+		return node.Decode((*[]string)(n))
+	}
+	var name string
+	if err := node.Decode(&name); err != nil {
+		return err
+	}
+	if name != "" {
+		*n = names{name}
+	}
+	return nil
+}
 
 type document struct {
-	Extends    string            `yaml:"extends"`
+	Extends    names             `yaml:"extends"`
 	Types      []typeConfig      `yaml:"types"`
 	Relations  []relationConfig  `yaml:"relations"`
 	Attributes []attributeConfig `yaml:"attributes"`
@@ -110,7 +152,13 @@ type selectorConfig struct {
 
 // Parse reads and checks a configuration. Unknown keys are refused, to catch
 // typing mistakes.
-func Parse(r io.Reader) (*Config, error) {
+func Parse(r io.Reader, opts ...Option) (*Config, error) {
+	p := &parser{models: map[string]model{}}
+	WithModel("documents", documents.Declarations(), documents.Rules())(p)
+	for _, opt := range opts {
+		opt(p)
+	}
+
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -124,14 +172,14 @@ func Parse(r io.Reader) (*Config, error) {
 		return nil, errors.WithStack(err)
 	}
 
-	schema, err := doc.schema()
+	schema, err := p.schema(doc)
 	if err != nil {
 		return nil, err
 	}
 
 	config := &Config{Schema: schema}
-	if doc.Extends != "" {
-		config.Rules = append(config.Rules, documents.Rules()...)
+	for _, name := range doc.Extends {
+		config.Extractors = append(config.Extractors, p.models[name].extractors...)
 	}
 
 	for i, rule := range doc.Rules {
@@ -145,19 +193,26 @@ func Parse(r io.Reader) (*Config, error) {
 	if err := config.Rules.Validate(schema); err != nil {
 		return nil, errors.WithStack(err)
 	}
+	if len(config.Rules) > 0 {
+		config.Extractors = append(config.Extractors, config.Rules)
+	}
 
 	return config, nil
 }
 
-func (d document) schema() (*ontology.Schema, error) {
+func (p *parser) schema(d document) (*ontology.Schema, error) {
 	var declarations []ontology.Declaration
 
-	switch d.Extends {
-	case "":
-	case documentsModel:
-		declarations = append(declarations, documents.Declarations()...)
-	default:
-		return nil, errors.Wrapf(ontology.ErrInvalidSchema, "extends: unknown model %q (known: %s)", d.Extends, documentsModel)
+	for i, name := range d.Extends {
+		extended, exists := p.models[name]
+		if !exists {
+			known := slices.Sorted(maps.Keys(p.models))
+			return nil, errors.Wrapf(ontology.ErrInvalidSchema, "extends: unknown model %q (known: %s)", name, strings.Join(known, ", "))
+		}
+		if slices.Contains(d.Extends[:i], name) {
+			return nil, errors.Wrapf(ontology.ErrInvalidSchema, "extends: model %q is given twice", name)
+		}
+		declarations = append(declarations, extended.declarations...)
 	}
 
 	for _, t := range d.Types {
