@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -11,6 +13,8 @@ import (
 	"github.com/bornholm/amoxtli/internal/cli/runtime"
 	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/ontology/query"
+	"github.com/bornholm/amoxtli/ontology/suggest"
+	"github.com/bornholm/amoxtli/ontology/yamlconfig"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
 )
@@ -27,6 +31,7 @@ func newFactsCommand(opts *rootOptions) *cobra.Command {
 		newFactsSchemaCommand(opts),
 		newFactsEntitiesCommand(opts),
 		newFactsRebuildCommand(opts),
+		newFactsSuggestCommand(opts),
 	)
 
 	return cmd
@@ -322,6 +327,82 @@ func newFactsRebuildCommand(opts *rootOptions) *cobra.Command {
 	}
 
 	cmd.Flags().StringArrayVarP(&collections, "collection", "c", nil, "only the documents of these collections (label or ID, repeatable)")
+
+	return cmd
+}
+
+func newFactsSuggestCommand(opts *rootOptions) *cobra.Command {
+	var (
+		scope        factScope
+		minDocuments int
+		output       string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "suggest",
+		Short: "Draft an ontology from what the documents have in common",
+		Long: "Drafts an ontology from what the indexed documents have in common: the keys of\n" +
+			"their front matter, the lists under the same heading, the columns of their\n" +
+			"tables. It uses no LLM, and only knows the structure of the documents: rename\n" +
+			"and prune the result, then set ontology.path in config.yaml and run\n\"amoxtli facts rebuild\".",
+		Example: `  amoxtli facts suggest
+  amoxtli facts suggest -c projects -o .amoxtli/ontology.yaml`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withRuntime(opts, cmd, func(rt *runtime.Runtime) error {
+				factOptions, err := scope.options(cmd, rt)
+				if err != nil {
+					return err
+				}
+
+				draft, err := rt.Codex.SuggestOntology(cmd.Context(), factOptions, suggest.Options{
+					MinDocuments: minDocuments, IgnoredKeys: fileMetadataKeys,
+				})
+				if err != nil {
+					return errors.WithStack(err)
+				}
+
+				if len(draft.Rules) == 0 {
+					return errors.Errorf("nothing in common found in %d documents: write the rules by hand, or use \"extends: documents\" (see docs/ontology.md)", draft.Documents)
+				}
+
+				if output == "" {
+					return yamlconfig.WriteDraft(cmd.OutOrStdout(), draft)
+				}
+
+				// Written at once, for a failure to leave no partial file.
+				var content bytes.Buffer
+				if err := yamlconfig.WriteDraft(&content, draft); err != nil {
+					return err
+				}
+
+				// An ontology may have been edited by hand.
+				file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+				if errors.Is(err, os.ErrExist) {
+					return errors.Errorf("%s already exists", output)
+				}
+				if err != nil {
+					return errors.WithStack(err)
+				}
+				_, err = content.WriteTo(file)
+				if closeErr := file.Close(); err == nil {
+					err = closeErr
+				}
+				if err != nil {
+					_ = os.Remove(output)
+					return errors.WithStack(err)
+				}
+
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Wrote %s: %d types, %d relations, %d rules, to be reviewed.\n", output, len(draft.Types), len(draft.Relations), len(draft.Rules))
+
+				return nil
+			})
+		},
+	}
+
+	scope.register(cmd)
+	cmd.Flags().IntVar(&minDocuments, "min-documents", 3, "number of documents that must share a key or a heading")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "write to a new file instead of the standard output")
 
 	return cmd
 }

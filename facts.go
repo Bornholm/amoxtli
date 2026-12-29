@@ -12,6 +12,7 @@ import (
 	"github.com/bornholm/amoxtli/model"
 	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/ontology/query"
+	"github.com/bornholm/amoxtli/ontology/suggest"
 	"github.com/pkg/errors"
 )
 
@@ -172,6 +173,29 @@ func (c *Codex) RebuildFacts(ctx context.Context, collections ...model.Collectio
 	report, err := c.facts.Rebuild(ctx, c.store, collections...)
 
 	return report, errors.WithStack(err)
+}
+
+// SuggestOntology drafts an ontology from what the stored documents have in
+// common, restricted as for QueryFacts. It needs no ontology.
+func (c *Codex) SuggestOntology(ctx context.Context, scope FactOptions, opts suggest.Options) (*suggest.Draft, error) {
+	if err := scope.Filter.Validate(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	opts.IgnoredKeys = append(slices.Clone(opts.IgnoredKeys), ingest.MetadataKeyLang)
+
+	survey := &suggest.Survey{}
+
+	if err := ingest.WalkDocuments(ctx, c.store, scope.Collections, func(doc model.PersistedDocument) error {
+		if !scope.Filter.Matches(model.Metadata(doc)) {
+			return nil
+		}
+		return survey.Add(doc)
+	}); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return survey.Draft(opts), nil
 }
 
 func (c *Codex) factReader(opts FactOptions) (ontology.Reader, error) {

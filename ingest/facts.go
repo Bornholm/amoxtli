@@ -58,6 +58,15 @@ func (f *Facts) extract(ctx context.Context, doc model.Document) (*ontology.Extr
 // RefreshSource extracts again the facts of the stored document with the given
 // source, or returns ErrNotFound.
 func (f *Facts) RefreshSource(ctx context.Context, store Store, source *url.URL) (*ontology.Extraction, error) {
+	doc, err := documentBySource(ctx, store, source)
+	if err != nil {
+		return nil, err
+	}
+
+	return f.Refresh(ctx, doc)
+}
+
+func documentBySource(ctx context.Context, store Store, source *url.URL) (model.PersistedDocument, error) {
 	// Not GetDocumentByID: it leaves out the nested sections, which the facts
 	// refer to.
 	limit := 1
@@ -69,41 +78,64 @@ func (f *Facts) RefreshSource(ctx context.Context, store Store, source *url.URL)
 		return nil, errors.WithStack(ErrNotFound)
 	}
 
-	return f.Refresh(ctx, documents[0])
+	return documents[0], nil
 }
 
 // Rebuild extracts again the facts of every stored document, or of those of
 // some collections. The index is left alone.
 func (f *Facts) Rebuild(ctx context.Context, store Store, collections ...model.CollectionID) (*FactsReport, error) {
-	// The sources first: a page read while documents are added or removed would
-	// skip some.
-	sources, err := documentSources(ctx, store, collections)
-	if err != nil {
-		return nil, err
-	}
-
 	report := &FactsReport{}
 
-	for _, source := range sources {
-		if err := ctx.Err(); err != nil {
-			return report, errors.WithStack(err)
-		}
-
-		extraction, err := f.RefreshSource(ctx, store, source)
+	err := WalkDocuments(ctx, store, collections, func(doc model.PersistedDocument) error {
+		extraction, err := f.Refresh(ctx, doc)
 		if errors.Is(err, ErrNotFound) {
 			// Deleted meanwhile.
-			continue
+			return nil
 		}
 		if err != nil {
-			return report, errors.Wrapf(err, "document %q", source)
+			return err
 		}
 
 		report.Documents++
 		report.Facts += len(extraction.Facts)
 		report.Issues = append(report.Issues, extraction.Issues...)
+
+		return nil
+	})
+
+	return report, err
+}
+
+// WalkDocuments calls fn on every stored document, or on those of some
+// collections, with all their sections. An error of fn stops it.
+func WalkDocuments(ctx context.Context, store Store, collections []model.CollectionID, fn func(doc model.PersistedDocument) error) error {
+	// The sources first: a page read while documents are added or removed would
+	// skip some.
+	sources, err := documentSources(ctx, store, collections)
+	if err != nil {
+		return err
 	}
 
-	return report, nil
+	for _, source := range sources {
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
+		}
+
+		doc, err := documentBySource(ctx, store, source)
+		if errors.Is(err, ErrNotFound) {
+			// Deleted meanwhile.
+			continue
+		}
+		if err != nil {
+			return errors.Wrapf(err, "document %q", source)
+		}
+
+		if err := fn(doc); err != nil {
+			return errors.Wrapf(err, "document %q", source)
+		}
+	}
+
+	return nil
 }
 
 func documentSources(ctx context.Context, store Store, collections []model.CollectionID) ([]*url.URL, error) {

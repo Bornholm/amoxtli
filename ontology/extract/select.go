@@ -3,6 +3,7 @@ package extract
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,14 +26,27 @@ type MetadataSelector struct {
 }
 
 // Metadata selects a metadata of the document: its front matter, or what was
-// given when indexing it. A list gives one text for each element.
+// given when indexing it. A list gives one text for each element. A key written
+// in another case is read when the exact one is missing.
 func Metadata(key string) MetadataSelector {
 	return MetadataSelector{Key: key}
 }
 
 // Select implements Selector.
 func (s MetadataSelector) Select(record *Record) ([]Match, error) {
-	value, exists := model.Metadata(record.Document())[s.Key]
+	metadata := model.Metadata(record.Document())
+
+	value, exists := metadata[s.Key]
+	if !exists {
+		// The first in order, for two of them not to be chosen at random.
+		found := ""
+		for key := range metadata {
+			if strings.EqualFold(key, s.Key) && (!exists || key < found) {
+				found, exists = key, true
+			}
+		}
+		value = metadata[found]
+	}
 	if !exists {
 		return nil, nil
 	}
@@ -207,6 +221,79 @@ func (s PathSelector) Select(record *Record) ([]Match, error) {
 	}
 
 	return appendMatch(nil, newMatch(groups[min(1, len(groups)-1)], 0, 0)), nil
+}
+
+// SourceSelector selects the source of the document.
+type SourceSelector struct{}
+
+// Source selects the URL of the document, which identifies it when titles do
+// not. Links gives the same one for a link to the document.
+func Source() SourceSelector {
+	return SourceSelector{}
+}
+
+// Select implements Selector.
+func (SourceSelector) Select(record *Record) ([]Match, error) {
+	source := record.Document().Source()
+	if source == nil {
+		return nil, nil
+	}
+	return appendMatch(nil, newMatch(source.String(), 0, 0)), nil
+}
+
+// LinkSelector selects the links to other documents.
+type LinkSelector struct{}
+
+// Links selects the URLs of the links to other documents of the same site, or
+// of the file system, without their fragment. Images are not links.
+func Links() LinkSelector {
+	return LinkSelector{}
+}
+
+// Select implements Selector.
+func (LinkSelector) Select(record *Record) ([]Match, error) {
+	source := record.Document().Source()
+	if source == nil {
+		return nil, nil
+	}
+
+	root, _, err := record.Document().markdown()
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	var matches []Match
+
+	err = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		link, ok := n.(*ast.Link)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+
+		// A malformed link leads nowhere.
+		reference, err := url.Parse(string(link.Destination))
+		if err != nil {
+			return ast.WalkContinue, nil
+		}
+
+		target := source.ResolveReference(reference)
+		target.Fragment, target.RawFragment = "", ""
+		if target.Scheme != source.Scheme || target.Host != source.Host || target.String() == source.String() {
+			return ast.WalkContinue, nil
+		}
+
+		// Links are inline: the passage is that of the block around them.
+		block := n.Parent()
+		for block.Type() != ast.TypeBlock {
+			block = block.Parent()
+		}
+		start, end := nodeRange(block)
+		matches = appendMatch(matches, newMatch(target.String(), start, end))
+
+		return ast.WalkContinue, nil
+	})
+
+	return matches, errors.WithStack(err)
 }
 
 // ConstSelector selects fixed texts.

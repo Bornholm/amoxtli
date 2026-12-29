@@ -121,7 +121,7 @@ extraction, err := ontology.Extract(ctx, schema, document, rules)
 |---|---|
 | Choisir les documents (`Match`) | `SourceGlob`, `Where` (filtre de métadonnées) |
 | Découper un document (`Each`) | `Rows` (lignes de tableau), `Matches` (expression régulière à groupes nommés) |
-| Trouver un texte | `Metadata`, `Heading`, `ListUnder`, `Field`, `SourcePath`, `Const`, `First`, `Split` |
+| Trouver un texte | `Metadata`, `Heading`, `ListUnder`, `Links`, `Field`, `SourcePath`, `Source`, `Const`, `First`, `Split` |
 
 `Matcher`, `Scope` et `Selector` sont des interfaces : une application ajoute les
 siennes. Les règles fournies sont de simples structures, sans fonction : elles
@@ -132,6 +132,8 @@ peuvent aussi venir [d'un fichier YAML](#configuration-yaml).
 - **Les documents sont lus comme du markdown**, ce que produisent les
   convertisseurs. Du code source ou un autre format balisé donnerait des
   résultats absurdes : écartez-les avec `Match`.
+- **Une clé d'en-tête est lue quelle que soit sa casse** : `Metadata("title")` lit
+  aussi `Title`, quand `title` manque.
 - **Un titre ou une liste en citation est ignoré**, comme un titre placé dans une
   liste : ils n'appartiennent pas au plan du document.
 - **Le texte est lu tel qu'affiché**, sans syntaxe markdown. Un texte barré est
@@ -144,6 +146,58 @@ peuvent aussi venir [d'un fichier YAML](#configuration-yaml).
   « en cours ».
 - **Une règle incohérente avec le schéma** fait échouer l'extraction dès le
   premier document. `Rules.Validate` la détecte au démarrage.
+
+## Partir d'un modèle existant
+
+Deux points de départ évitent la page blanche. Aucun n'utilise de LLM.
+
+### Le modèle des documents
+
+Le package `ontology/documents` décrit les documents eux-mêmes et convient à tout
+corpus :
+
+| Relation | Lue dans |
+|---|---|
+| `(Document)-[:title]->` texte | en-tête `title` ou `titre`, sinon le titre de niveau 1 |
+| `(Document)-[:author]->(Person)` | en-tête `author`, `authors`, `auteur`, `auteurs` |
+| `(Document)-[:topic]->(Topic)` | en-tête `tags`, `keywords`, `categories`, `category`, `topics` |
+| `(Document)-[:date]->` date | en-tête `date` |
+| `(Document)-[:cites]->(Document)` | liens vers d'autres documents du même site ou dossier |
+
+```go
+schema, err := ontology.NewSchema(append(documents.Declarations(), mesDeclarations...)...)
+codex, err := amoxtli.New(ctx, /* … */ amoxtli.WithOntology(schema, documents.Rules(), mesRegles))
+```
+
+En YAML, `extends: documents` en tête du fichier. Les déclarations du fichier s'y
+ajoutent, sans pouvoir reprendre les mêmes noms.
+
+```cypher
+MATCH (d:Document)-[:topic]->({name: "Kubernetes"}) WHERE d.date > "2023" RETURN d.title, d.date
+MATCH (d:Document)-[:cites]->(:Document {title: "Architecture"}) RETURN d.title
+```
+
+Un document est identifié par son URL, car plusieurs peuvent porter le même
+titre : cherchez-le par `title`, pas par `name`. Ce modèle ne sait rien du métier :
+il ne dira pas quels projets sont ceux d'un client.
+
+### Une ébauche tirée du corpus
+
+`amoxtli facts suggest` (`Codex.SuggestOntology` en Go) relève ce que les documents
+indexés ont en commun et en fait une ontologie à relire :
+
+| Structure | Devient |
+|---|---|
+| Dossier dont les documents ont des clés d'en-tête communes | un type, nommé d'après le dossier |
+| Clé d'en-tête | une relation si ses valeurs se répètent, sinon un attribut |
+| Liste sous un même titre dans plusieurs documents | une relation |
+| Tableaux de mêmes colonnes, dès 5 lignes | une règle, dont la première colonne est le sujet |
+
+L'ébauche est utilisable telle quelle, mais elle ne connaît que la structure, pas
+le sens. Renommez les types et les relations (`project_partner` → `client`),
+retirez ce qui ne sert pas, déclarez les alias. Un commentaire indique l'origine
+de chaque élément et la liste de ce qui a été écarté. Deux colonnes de même nom
+donnent une seule relation, même quand leur sens diffère.
 
 ## Indexer les faits
 
@@ -298,5 +352,6 @@ rules:
 ```
 
 Un sélecteur est l'un de `metadata`, `heading`, `list_under`, `field`,
-`source_path`, `const` ou `first`, avec un `split` facultatif. Une clé inconnue
+`source_path`, `source: true`, `links: true`, `const` ou `first`, avec un `split`
+facultatif. Une clé inconnue
 est refusée.

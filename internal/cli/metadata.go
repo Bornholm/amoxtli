@@ -47,6 +47,9 @@ const (
 	metaIndexedAt = "indexed_at"
 )
 
+// fileMetadataKeys are all the keys above: they tell nothing of the content.
+var fileMetadataKeys = []string{metaFilename, metaExtension, metaSize, metaMTime, metaDirname, metaIndexedAt}
+
 // build assembles the metadata map for one file. abs is its absolute path,
 // source the URL it is indexed under — dirname is derived from the latter so it
 // never discloses more of the host's layout than the stored source already
