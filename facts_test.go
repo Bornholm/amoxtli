@@ -364,6 +364,31 @@ func TestFactsRestriction(t *testing.T) {
 	if got := codex.ask(t, amoxtli.FactOptions{Collections: []model.CollectionID{codex.collection}}, managers); len(got) != 1 {
 		t.Errorf("with the collection of the documents: got %q", got)
 	}
+
+	// The same along with a search: that the first manager was replaced must
+	// not show, not even through the date the fact ended.
+	for name, tc := range map[string]struct {
+		funcs []amoxtli.SearchOption
+		want  ontology.Certainty
+	}{
+		"everything": {nil, ontology.No},
+		"restricted": {[]amoxtli.SearchOption{amoxtli.WithSearchFilter(restricted.Filter...)}, ontology.Possible},
+	} {
+		page, err := codex.SearchPage(ctx, "What does Ada manage?", append(tc.funcs, amoxtli.WithSearchFacts(0))...)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		if len(page.Facts) != 1 || len(page.Facts[0].Facts) != 1 {
+			t.Fatalf("%s: unexpected facts: %+v", name, page.Facts)
+		}
+		if got := page.Facts[0].Facts[0].When.At(ontology.Year(2022)); got != tc.want {
+			t.Errorf("%s: expected %s in 2022, got %s", name, tc.want, got)
+		}
+	}
+	page, err := codex.SearchPage(ctx, "What does Linus manage?", amoxtli.WithSearchFilter(restricted.Filter...), amoxtli.WithSearchFacts(0))
+	if err != nil || len(page.Facts) > 0 {
+		t.Errorf("unexpected facts from a refused document: %+v, %v", page, err)
+	}
 }
 
 func TestOntologyConfiguration(t *testing.T) {
