@@ -1,0 +1,288 @@
+// Package yamlconfig reads an ontology and its extraction rules from YAML, for
+// the programs that are configured rather than written, as the amoxtli command
+// is. It only builds what the ontology and extract packages offer in Go.
+package yamlconfig
+
+import (
+	"bytes"
+	"io"
+
+	"github.com/bornholm/amoxtli/index/filterexpr"
+	"github.com/bornholm/amoxtli/ontology"
+	"github.com/bornholm/amoxtli/ontology/extract"
+	"github.com/pkg/errors"
+	"gopkg.in/yaml.v3"
+)
+
+// Config is an ontology with the rules that read its facts.
+type Config struct {
+	Schema *ontology.Schema
+	Rules  extract.Rules
+}
+
+type document struct {
+	Types      []typeConfig      `yaml:"types"`
+	Relations  []relationConfig  `yaml:"relations"`
+	Attributes []attributeConfig `yaml:"attributes"`
+	Rules      []ruleConfig      `yaml:"rules"`
+}
+
+type typeConfig struct {
+	Name      string         `yaml:"name"`
+	SubtypeOf string         `yaml:"subtype_of"`
+	Closed    bool           `yaml:"closed"`
+	Entities  []entityConfig `yaml:"entities"`
+}
+
+type entityConfig struct {
+	ID      string   `yaml:"id"`
+	Label   string   `yaml:"label"`
+	Aliases []string `yaml:"aliases"`
+}
+
+type relationConfig struct {
+	Name         string `yaml:"name"`
+	From         string `yaml:"from"`
+	To           string `yaml:"to"`
+	SingleValued bool   `yaml:"single_valued"`
+}
+
+type attributeConfig struct {
+	Name         string `yaml:"name"`
+	From         string `yaml:"from"`
+	Kind         string `yaml:"kind"`
+	SingleValued bool   `yaml:"single_valued"`
+}
+
+type ruleConfig struct {
+	Name        string          `yaml:"name"`
+	Match       matchConfig     `yaml:"match"`
+	Each        *eachConfig     `yaml:"each"`
+	Subject     subjectConfig   `yaml:"subject"`
+	Facts       []factConfig    `yaml:"facts"`
+	ObservedAt  *selectorConfig `yaml:"observed_at"`
+	DateLayouts []string        `yaml:"date_layouts"`
+}
+
+type matchConfig struct {
+	Source string   `yaml:"source"`
+	Where  []string `yaml:"where"`
+}
+
+type eachConfig struct {
+	Rows    []string `yaml:"rows"`
+	Matches string   `yaml:"matches"`
+}
+
+type subjectConfig struct {
+	Type  string          `yaml:"type"`
+	Value *selectorConfig `yaml:"value"`
+}
+
+type factConfig struct {
+	Relation     string          `yaml:"relation"`
+	Values       *selectorConfig `yaml:"values"`
+	From         *selectorConfig `yaml:"from"`
+	To           *selectorConfig `yaml:"to"`
+	Ongoing      bool            `yaml:"ongoing"`
+	OngoingTexts []string        `yaml:"ongoing_texts"`
+}
+
+// selectorConfig holds one selector, that Split may cut in pieces.
+type selectorConfig struct {
+	Metadata   string            `yaml:"metadata"`
+	Heading    int               `yaml:"heading"`
+	ListUnder  []string          `yaml:"list_under"`
+	Field      string            `yaml:"field"`
+	SourcePath string            `yaml:"source_path"`
+	Const      []string          `yaml:"const"`
+	First      []*selectorConfig `yaml:"first"`
+
+	Split []string `yaml:"split"`
+}
+
+// Parse reads and checks a configuration. Unknown keys are refused, to catch
+// typing mistakes.
+func Parse(r io.Reader) (*Config, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	var doc document
+
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+		return nil, errors.WithStack(err)
+	}
+
+	schema, err := doc.schema()
+	if err != nil {
+		return nil, err
+	}
+
+	config := &Config{Schema: schema}
+
+	for i, rule := range doc.Rules {
+		built, err := rule.build()
+		if err != nil {
+			return nil, errors.Wrapf(err, "rule %d %q", i+1, rule.Name)
+		}
+		config.Rules = append(config.Rules, built)
+	}
+
+	if err := config.Rules.Validate(schema); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	return config, nil
+}
+
+func (d document) schema() (*ontology.Schema, error) {
+	var declarations []ontology.Declaration
+
+	for _, t := range d.Types {
+		var options []ontology.TypeOption
+		if t.SubtypeOf != "" {
+			options = append(options, ontology.SubtypeOf(t.SubtypeOf))
+		}
+		if len(t.Entities) > 0 {
+			entities := make([]ontology.Entity, len(t.Entities))
+			for i, e := range t.Entities {
+				entities[i] = ontology.Entity{ID: e.ID, Label: e.Label, Aliases: e.Aliases}
+			}
+			options = append(options, ontology.WithEntities(entities...))
+		}
+		if t.Closed {
+			options = append(options, ontology.Closed())
+		}
+		declarations = append(declarations, ontology.Type(t.Name, options...))
+	}
+
+	valued := func(single bool) []ontology.RelationOption {
+		if single {
+			return []ontology.RelationOption{ontology.SingleValued()}
+		}
+		return nil
+	}
+
+	for _, r := range d.Relations {
+		declarations = append(declarations, ontology.Relation(r.Name, r.From, r.To, valued(r.SingleValued)...))
+	}
+	for _, a := range d.Attributes {
+		if ontology.Kind(a.Kind) == ontology.KindEntity {
+			return nil, errors.Wrapf(ontology.ErrInvalidSchema, "attribute %q: declare it among the relations", a.Name)
+		}
+		declarations = append(declarations, ontology.Attribute(a.Name, a.From, ontology.Kind(a.Kind), valued(a.SingleValued)...))
+	}
+
+	schema, err := ontology.NewSchema(declarations...)
+
+	return schema, errors.WithStack(err)
+}
+
+func (c ruleConfig) build() (extract.Rule, error) {
+	rule := extract.Rule{Name: c.Name, DateLayouts: c.DateLayouts}
+
+	var matchers []extract.Matcher
+	if c.Match.Source != "" {
+		matchers = append(matchers, extract.SourceGlob(c.Match.Source))
+	}
+	if len(c.Match.Where) > 0 {
+		conditions, err := filterexpr.ParseFilters(c.Match.Where)
+		if err != nil {
+			return rule, errors.Wrap(err, "match.where")
+		}
+		matchers = append(matchers, extract.Where(conditions...))
+	}
+	if len(matchers) > 0 {
+		rule.Match = extract.All(matchers...)
+	}
+
+	if c.Each != nil {
+		switch {
+		case (len(c.Each.Rows) > 0) == (c.Each.Matches != ""):
+			return rule, errors.Wrap(extract.ErrInvalidRule, "each: expected either rows or matches")
+		case c.Each.Matches != "":
+			rule.Each = extract.Matches(c.Each.Matches)
+		default:
+			rule.Each = extract.Rows(c.Each.Rows...)
+		}
+	}
+
+	var err error
+	if rule.Subject.From, err = c.Subject.Value.build("subject.value"); err != nil {
+		return rule, err
+	}
+	rule.Subject.Type = c.Subject.Type
+
+	if rule.ObservedAt, err = c.ObservedAt.build("observed_at"); err != nil {
+		return rule, err
+	}
+
+	for _, f := range c.Facts {
+		fact := extract.FactRule{Relation: f.Relation, Ongoing: f.Ongoing, OngoingTexts: f.OngoingTexts}
+		if fact.Values, err = f.Values.build(f.Relation + ".values"); err != nil {
+			return rule, err
+		}
+		if fact.From, err = f.From.build(f.Relation + ".from"); err != nil {
+			return rule, err
+		}
+		if fact.To, err = f.To.build(f.Relation + ".to"); err != nil {
+			return rule, err
+		}
+		rule.Facts = append(rule.Facts, fact)
+	}
+
+	return rule, nil
+}
+
+// build returns the selector, nil when the key is absent.
+func (c *selectorConfig) build(key string) (extract.Selector, error) {
+	if c == nil {
+		return nil, nil
+	}
+
+	var selectors []extract.Selector
+
+	if c.Metadata != "" {
+		selectors = append(selectors, extract.Metadata(c.Metadata))
+	}
+	if c.Heading != 0 {
+		selectors = append(selectors, extract.Heading(c.Heading))
+	}
+	if len(c.ListUnder) > 0 {
+		selectors = append(selectors, extract.ListUnder(c.ListUnder...))
+	}
+	if c.Field != "" {
+		selectors = append(selectors, extract.Field(c.Field))
+	}
+	if c.SourcePath != "" {
+		selectors = append(selectors, extract.SourcePath(c.SourcePath))
+	}
+	if len(c.Const) > 0 {
+		selectors = append(selectors, extract.Const(c.Const...))
+	}
+	if len(c.First) > 0 {
+		var among []extract.Selector
+		for _, candidate := range c.First {
+			selector, err := candidate.build(key + ".first")
+			if err != nil {
+				return nil, err
+			}
+			among = append(among, selector)
+		}
+		selectors = append(selectors, extract.First(among...))
+	}
+
+	if len(selectors) != 1 {
+		return nil, errors.Wrapf(extract.ErrInvalidRule, "%s: expected one of metadata, heading, list_under, field, source_path, const or first, got %d", key, len(selectors))
+	}
+
+	if len(c.Split) > 0 {
+		return extract.Split(selectors[0], c.Split...), nil
+	}
+
+	return selectors[0], nil
+}
