@@ -1,0 +1,302 @@
+# Ontologie : entités, relations et faits datés
+
+> **Expérimental.** L'API, le langage de requête et la configuration YAML
+> peuvent changer d'une version mineure à l'autre.
+
+Une recherche trouve des passages. Une ontologie répond à des questions qui
+croisent, énumèrent ou datent : « quels projets de ce client utilisent
+PostgreSQL ? », « à quelle date avons-nous répondu pour la dernière fois à un
+marché sur Kubernetes ? ». Les faits sont lus dans les documents à l'indexation,
+enregistrés avec eux, puis interrogés. Aucun LLM n'est nécessaire.
+
+Le package `ontology` décrit ce dont parle un corpus et les faits que ses
+documents énoncent. Il ne connaît aucun métier : les types et les relations sont
+déclarés par l'application, en Go.
+
+```go
+schema, err := ontology.NewSchema(
+    ontology.Type("Projet"),
+    ontology.Type("Personne"),
+    ontology.Type("Logiciel"),
+    ontology.Type("BaseDeDonnees",
+        ontology.SubtypeOf("Logiciel"),
+        ontology.WithEntities(ontology.Entity{
+            ID: "postgresql", Label: "PostgreSQL", Aliases: []string{"Postgres"},
+        }),
+    ),
+    ontology.Relation("utilise", "Projet", "Logiciel"),
+    ontology.Relation("responsable", "Projet", "Personne", ontology.SingleValued()),
+    ontology.Attribute("budget", "Projet", ontology.KindNumber),
+)
+```
+
+## Entités
+
+`Schema.Resolve` donne l'entité désignée par un texte : d'abord selon le
+résolveur du type, puis selon ceux de ses sous-types. Un texte inconnu désigne
+une nouvelle entité, identifiée par son `Slug` (sans casse, accents latins ni
+ponctuation). `Closed()` le refuse à la place.
+
+- `WithEntities` déclare une liste connue, avec ses alias.
+- `WithResolver` branche un annuaire, une base ou une API. Son erreur fait
+  échouer l'extraction : inventer une entité à la place la dédoublerait.
+
+## Le temps
+
+Un fait porte deux dates, souvent partielles :
+
+- `Valid` : quand il est vrai. Une borne absente est inconnue ; `Ongoing` dit que
+  le fait durait encore quand il a été énoncé ;
+- `ObservedAt` : quand un document l'énonce. La date d'indexation ne la remplace
+  jamais.
+
+Une `Date` garde sa précision : `Year(2014)` est toute l'année 2014. On obtient
+donc une certitude plutôt qu'un booléen :
+
+| Fait | Question | Réponse |
+|---|---|---|
+| énoncé en 2019, sans période | en 2019 ? | `Certain` |
+| énoncé en 2019, sans période | en 2015 ? | `Possible` |
+| depuis juin 2019, énoncé en 2021 | en 2020 ? | `Certain` |
+| depuis juin 2019, énoncé en 2021 | en 2022 ? | `Possible` |
+| jusqu'en 2019 | en 2020 ? | `No` |
+
+`Schema.Timeline` ajoute ce que les faits impliquent les uns sur les autres :
+
+- dans une relation `SingleValued`, un nouvel objet met fin au précédent ;
+- ailleurs, seule une fin explicite (`Until`) termine un fait. Utiliser Oracle ne
+  prouve pas que PostgreSQL est abandonné ;
+- les contradictions restent visibles : aucun des deux faits n'est écarté.
+
+Rien n'est réécrit : retirer un document retire aussi ses effets. Le filtre
+d'accès d'un utilisateur s'applique **avant** `Timeline`, sinon les dates
+trahiraient des documents qu'il ne peut pas lire.
+
+## Extracteurs
+
+Un extracteur implémente `ontology.Extractor`. `ontology.Extract` les exécute sur
+un document et rend les faits, avec les anomalies : faits refusés par le schéma
+et valeurs illisibles. Rien n'est enregistré, ce qui permet d'essayer un
+extracteur sur un corpus.
+
+La source d'un fait est toujours celle du document lu, quoi qu'en dise
+l'extracteur : c'est elle qui permet de supprimer le fait avec son document et
+de savoir qui peut le lire.
+
+## Règles d'extraction (`ontology/extract`)
+
+Le package `extract` lit les faits que les documents rendent explicites, sans
+modèle ni LLM. Une règle choisit des documents, y trouve un sujet, puis des
+valeurs :
+
+```go
+rules := extract.Rules{
+    {
+        Name:    "réalisations",
+        Match:   extract.SourceGlob("realisations/**/*.md"),
+        Subject: extract.Entity("Projet", extract.First(extract.Metadata("title"), extract.Heading(1))),
+        Facts: []extract.FactRule{
+            {Relation: "client", Values: extract.Metadata("partenaires")},
+            {Relation: "utilise", Values: extract.Split(extract.ListUnder("Technologies utilisées"), ",")},
+        },
+        ObservedAt: extract.Metadata("date"),
+    },
+    {
+        Name:    "responsables",
+        Each:    extract.Rows("Projet", "Responsable"), // une fois par ligne de tableau
+        Subject: extract.Entity("Projet", extract.Field("Projet")),
+        Facts: []extract.FactRule{{
+            Relation: "responsable", Values: extract.Field("Responsable"),
+            From: extract.Field("Début"), To: extract.Field("Fin"),
+            OngoingTexts: []string{"en cours"},
+        }},
+        DateLayouts: []string{"02/01/2006"},
+    },
+}
+
+extraction, err := ontology.Extract(ctx, schema, document, rules)
+```
+
+| Rôle | Fourni |
+|---|---|
+| Choisir les documents (`Match`) | `SourceGlob`, `Where` (filtre de métadonnées) |
+| Découper un document (`Each`) | `Rows` (lignes de tableau), `Matches` (expression régulière à groupes nommés) |
+| Trouver un texte | `Metadata`, `Heading`, `ListUnder`, `Field`, `SourcePath`, `Const`, `First`, `Split` |
+
+`Matcher`, `Scope` et `Selector` sont des interfaces : une application ajoute les
+siennes. Les règles fournies sont de simples structures, sans fonction : elles
+peuvent aussi venir [d'un fichier YAML](#configuration-yaml).
+
+À savoir :
+
+- **Les documents sont lus comme du markdown**, ce que produisent les
+  convertisseurs. Du code source ou un autre format balisé donnerait des
+  résultats absurdes : écartez-les avec `Match`.
+- **Un titre ou une liste en citation est ignoré**, comme un titre placé dans une
+  liste : ils n'appartiennent pas au plan du document.
+- **Le texte est lu tel qu'affiché**, sans syntaxe markdown. Un texte barré est
+  ignoré. Une expression de `Matches` ne franchit pas les limites d'un
+  paragraphe et ne voit pas les tableaux.
+- **Aucun format de date n'est deviné** en dehors de l'ISO 8601 : 03/04/2024
+  n'est pas le même jour partout. Les mois en toutes lettres ne sont lus qu'en
+  anglais (`January 2006`), comme le fait le package `time`.
+- **Une fin illisible est signalée et reste inconnue** ; elle ne rend pas le fait
+  « en cours ».
+- **Une règle incohérente avec le schéma** fait échouer l'extraction dès le
+  premier document. `Rules.Validate` la détecte au démarrage.
+
+## Indexer les faits
+
+```go
+codex, err := amoxtli.New(ctx,
+    amoxtli.WithStore(store),
+    amoxtli.WithIndex(idx),
+    amoxtli.WithOntology(schema, rules),
+)
+```
+
+Les faits suivent ensuite leur document :
+
+- **à l'indexation**, ils sont extraits avant l'enregistrement du document, puis
+  enregistrés avec lui dans la même transaction. Si l'extraction (annuaire
+  injoignable) ou l'enregistrement échoue, l'indexation échoue et la version
+  précédente reste en place, avec ses faits ;
+- **à la suppression**, au remplacement ou au changement des métadonnées du
+  document, ils sont supprimés ou relus ;
+- **à la restauration** d'une sauvegarde, ils sont extraits de nouveau : la
+  sauvegarde n'en contient pas.
+
+Après un changement de l'ontologie, `Codex.RebuildFacts` relit les documents
+déjà enregistrés, sans relire les fichiers ni toucher à l'index. Son rapport
+liste les valeurs qui n'ont donné aucun fait. Il ne dit rien d'une règle qui n'a
+trouvé ni la ligne de tableau ni la phrase cherchées : la plupart des documents
+n'en contiennent pas. Tant qu'il n'a pas été appelé, les
+anciens faits restent.
+
+Les faits sont stockés dans la table `document_facts` du store `ingest/gorm`
+(SQLite ou PostgreSQL). **Ils y sont en clair**, pour être sélectionnés en SQL :
+un store chiffré refuse donc une ontologie, sauf avec `gorm.WithClearFacts()`. Un
+autre store doit implémenter `ontology.Store`.
+
+## Interroger
+
+Le langage est un sous-ensemble en lecture seule d'openCypher :
+
+```go
+q, err := query.Parse(`
+    MATCH (p:Projet)-[:client]->(:Organisation {name: "Acme"}),
+          (p)-[:utilise]->(:Logiciel {name: "PostgreSQL"})
+    RETURN p`)
+
+result, err := codex.QueryFacts(ctx, q, amoxtli.FactOptions{})
+```
+
+`query.Query` est une structure ordinaire : une application peut la construire
+sans passer par le texte.
+
+```cypher
+// La dernière réponse à un marché sur Kubernetes
+MATCH (:Organisation {name: "Acme"})-[r:repond]->(m)-[:porte_sur]->({name: "Kubernetes"})
+RETURN m, r.observed ORDER BY r.observed DESC LIMIT 1
+
+// Les projets d'Ada depuis son arrivée chez Acme
+MATCH (a {name: "Ada"})-[e:employeur]->({name: "Acme"}), (a)-[t:participe]->(p)
+WHERE since(t, e)
+RETURN p
+
+// Qui était responsable en 2019 ?
+MATCH (p:Projet)-[r:responsable]->(qui) WHERE at(r, "2019") RETURN p, qui
+```
+
+| Élément | Sens |
+|---|---|
+| `{name: "…"}` | L'entité, par son nom ou un alias, sans tenir compte de la casse ni des accents. `{id: "…"}` pour l'identifiant exact |
+| `p.budget`, `p.client` | L'objet d'une relation partant de `p` |
+| `r.from`, `r.to`, `r.observed`, `type(r)` | La période du fait, la date du document, le nom de la relation |
+| `=` `<>` `<` `<=` `>` `>=` `CONTAINS` | Comparaison d'un champ et d'une valeur. `date()` est aujourd'hui |
+| `at(r, "2024-05")` | Le fait est vrai à cette date |
+| `during(r, "2019", null)` | Il est vrai à un moment de la période, `null` la laissant ouverte |
+| `overlaps(r, s)` | Les deux faits sont vrais en même temps |
+| `since(r, s)` | `r` est encore vrai après le début de `s` |
+
+Chaque ligne du résultat porte :
+
+- sa **certitude**, `Certain` ou `Possible`. Une ligne possible n'est ni prouvée
+  ni exclue par les dates connues ; les lignes certaines viennent en premier, à
+  moins d'un `ORDER BY` ;
+- ses **preuves** : les documents et les sections qui énoncent les faits.
+
+`Codex.Entities` liste les entités connues, pour trouver le nom à écrire.
+
+### Droits d'accès
+
+`FactOptions.Filter` et `FactOptions.Collections` restreignent les documents lus.
+Ils s'appliquent avant tout calcul : un document interdit n'apparaît ni dans les
+lignes, ni à travers la date de fin qu'il donnerait à un autre fait. Comme pour
+la recherche, c'est à l'application de fournir le filtre de l'utilisateur.
+
+### Limites
+
+- `OR`, `NOT`, `OPTIONAL MATCH`, les agrégats (`count`) et les chemins de longueur
+  variable ne sont pas pris en charge. La requête est refusée, avec l'endroit de
+  l'erreur.
+- Une réponse vide dit seulement qu'aucun document n'énonce le fait sous une
+  forme que les règles savent lire.
+- Les jointures se font en mémoire. Une requête qui nomme une entité ne lit que
+  les faits qui la concernent ; une requête qui n'en nomme aucune, comme
+  `Codex.Entities`, lit tous ceux de la relation : 0,4 ms contre 1,4 s sur
+  100 000 faits. Au-delà de 100 000 combinaisons, elle est refusée.
+
+## Configuration YAML
+
+Le package `ontology/yamlconfig` construit le schéma et les règles depuis un
+fichier. C'est ce qu'utilise la CLI ([docs/cli.md](cli.md#faits)). Il n'ajoute
+rien à l'API Go, et ne couvre pas les résolveurs, extracteurs ou sélecteurs
+écrits par une application.
+
+```yaml
+types:
+  - name: Projet
+  - name: Personne
+  - name: Logiciel
+  - name: BaseDeDonnees
+    subtype_of: Logiciel
+    closed: false
+    entities:
+      - {id: postgresql, label: PostgreSQL, aliases: [Postgres]}
+
+relations:
+  - {name: utilise, from: Projet, to: Logiciel}
+  - {name: responsable, from: Projet, to: Personne, single_valued: true}
+
+attributes:
+  - {name: budget, from: Projet, kind: number} # text, number, bool ou date
+
+rules:
+  - name: réalisations
+    match:
+      source: "realisations/**/*.md"
+      where: ["!type"] # mêmes filtres que « search --filter »
+    subject:
+      type: Projet
+      value: {first: [{metadata: title}, {heading: 1}]}
+    observed_at: {metadata: date}
+    facts:
+      - relation: utilise
+        values: {list_under: [Technologies utilisées], split: [","]}
+
+  - name: responsables
+    each: {rows: [Projet, Responsable]} # ou {matches: "… (?P<nom>…) …"}
+    subject: {type: Projet, value: {field: Projet}}
+    date_layouts: ["02/01/2006"]
+    facts:
+      - relation: responsable
+        values: {field: Responsable}
+        from: {field: Début}
+        to: {field: Fin}
+        ongoing_texts: [en cours]
+```
+
+Un sélecteur est l'un de `metadata`, `heading`, `list_under`, `field`,
+`source_path`, `const` ou `first`, avec un `split` facultatif. Une clé inconnue
+est refusée.

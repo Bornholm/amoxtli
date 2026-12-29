@@ -91,6 +91,7 @@ func NewRootCommand() *cobra.Command {
 		newAddCommand(opts),
 		newSyncCommand(opts),
 		newSearchCommand(opts),
+		newFactsCommand(opts),
 		newDocCommand(opts),
 		newCollectionCommand(opts),
 		newImageCommand(opts),

@@ -3,6 +3,7 @@ package gorm
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,15 @@ func dummyFactory(id task.ID, payload []byte) (task.Task, error) {
 }
 
 var _ task.Task = &dummyTask{}
+
+// TestMain opens a first database: it compiles SQLite, which takes seconds under
+// the race detector and must not count in the deadlines of the tests.
+func TestMain(m *testing.M) {
+	if _, err := gorm.Open(gormlite.Open(":memory:"), &gorm.Config{}); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 // openTestDB opens a fresh *gorm.DB against the given SQLite file path, so a
 // "restart" can be simulated by opening a second connection to the same file.

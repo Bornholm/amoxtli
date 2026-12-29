@@ -21,6 +21,10 @@ var (
 	// the processes sharing a persistent task runner.
 	ErrStagedFileMissing = ingest.ErrStagedFileMissing
 
+	// ErrNoOntology is returned by the methods about facts when the codex has no
+	// ontology, see WithOntology.
+	ErrNoOntology = errors.New("no ontology configured")
+
 	// ErrUnsupported is returned when the configured store lacks an optional
 	// capability an operation needs.
 	ErrUnsupported = errors.New("operation not supported by the configured store")

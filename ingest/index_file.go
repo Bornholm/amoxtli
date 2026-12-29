@@ -20,6 +20,7 @@ import (
 	"github.com/bornholm/amoxtli/internal/workflow"
 	"github.com/bornholm/amoxtli/markdown"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/sourcecode"
 	"github.com/bornholm/amoxtli/task"
 	"github.com/pkg/errors"
@@ -177,6 +178,7 @@ type IndexFileHandler struct {
 	imageEnricher     ImageEnricher
 	index             index.Index
 	maxWordPerSection int
+	facts             *Facts
 }
 
 type IndexFileHandlerOptionFunc func(h *IndexFileHandler)
@@ -196,6 +198,14 @@ func WithIndexFileHandlerSourceCode(registry *sourcecode.Registry) IndexFileHand
 func WithIndexFileHandlerImageEnrichment(enricher ImageEnricher) IndexFileHandlerOptionFunc {
 	return func(h *IndexFileHandler) {
 		h.imageEnricher = enricher
+	}
+}
+
+// WithIndexFileHandlerFacts extracts the facts of the documents. A nil value
+// disables it.
+func WithIndexFileHandlerFacts(facts *Facts) IndexFileHandlerOptionFunc {
+	return func(h *IndexFileHandler) {
+		h.facts = facts
 	}
 }
 
@@ -361,6 +371,9 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 
 	var document model.Document
 
+	var facts []ontology.Fact
+	saved := false
+
 	var reader io.ReadCloser
 
 	wf := workflow.New(
@@ -494,6 +507,19 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 
 				document = doc
 
+				// Before anything is written: a failure then leaves the previous
+				// version of the document as it is.
+				if h.facts != nil {
+					events <- task.NewEvent(task.WithMessage("extracting facts"))
+
+					extraction, err := h.facts.extract(ctx, doc)
+					if err != nil {
+						return errors.WithStack(err)
+					}
+
+					facts = extraction.Facts
+				}
+
 				events <- task.NewEvent(task.WithProgress(0.1))
 
 				return nil
@@ -504,15 +530,26 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 			func(ctx context.Context) error {
 				events <- task.NewEvent(task.WithMessage("saving document"))
 
-				if err := h.store.SaveDocuments(ctx, document); err != nil {
+				save := func() error { return h.store.SaveDocuments(ctx, document) }
+				if h.facts != nil {
+					save = func() error { return h.facts.Store.SaveDocument(ctx, document, facts) }
+				}
+				if err := save(); err != nil {
 					return errors.WithStack(err)
 				}
+
+				saved = true
 
 				events <- task.NewEvent(task.WithProgress(0.2), task.WithMessage("document saved"))
 
 				return nil
 			},
 			func(ctx context.Context) error {
+				// Nothing was written: the store still has the previous version.
+				if !saved {
+					return nil
+				}
+
 				if err := h.store.DeleteDocumentBySource(ctx, document.Source()); err != nil {
 					return errors.WithStack(err)
 				}

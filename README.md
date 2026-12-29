@@ -88,6 +88,7 @@ Voir [docs/cli.md](docs/cli.md) pour la configuration (`config.yaml`, interpolat
 - [Convertisseurs de fichiers](docs/converters.md) — pandoc, LibreOffice, OCR/LLM
 - [Indexation des images](docs/images.md) — description par LLM vision, images embarquées, coûts et cache, choix du modèle, garde-fous, réaffichage par un agent (blob store + MCP `fetch_image`)
 - [Indexation de code source](docs/source-code.md) — tree-sitter pur Go, `WithSourceCode`, recherche croisée doc ↔ code, build tags
+- [Ontologie](docs/ontology.md) — faits datés extraits des documents, et leur interrogation (expérimental)
 - [Tests](docs/testing.md) — tests unitaires et d'intégration (Docker, Ollama, PostgreSQL)
 - [Évaluation de la pertinence](docs/evaluation.md) — Recall@k / MRR / nDCG@k, benchmarks SQuAD/BEIR, profils de récupération et résultats de référence
 - [Stabilité de l'API](docs/stability.md) — politique de compatibilité (série `0.x`) et surface publique couverte

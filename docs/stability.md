@@ -54,7 +54,11 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   ajoutées par ces deux backends (`document_metadata`,
   `amoxtli_document_metadata`) suivent le même statut : elles se remplissent à
   la (ré)indexation, un index antérieur reste lisible mais ses documents ne sont
-  filtrables qu'après réindexation.
+  filtrables qu'après réindexation ;
+- l'ontologie, **expérimentale** : `ontology` et ses sous-packages,
+  `WithOntology`, `Codex.QueryFacts`, `Codex.Entities`, `Codex.RebuildFacts`, le
+  langage de requête et la table `document_facts`. Les faits sont dérivés des
+  documents : `RebuildFacts` suffit à les refaire après un changement.
 
 ## Changements de comportement à surveiller
 
@@ -66,6 +70,16 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   à l'ingestion continuent d'écraser celles du parseur. C'est le mécanisme par
   lequel le convertisseur d'images injecte `type=image` (voir
   [images.md](images.md)).
+- **Listes et clés réservées du frontmatter.** `markdown.Parse` remonte aussi les
+  listes de valeurs simples (`tags: [a, b]`), filtrables avec `index.Any`. Il
+  ignore en revanche les clés réservées, préfixées par `_` : le contenu d'un
+  document ne doit pas pouvoir fixer ses propres droits d'accès. Une application
+  qui comptait sur une clé réservée du frontmatter doit la fournir à
+  l'ingestion. Jusqu'ici, une clé réservée à valeur simple (`_acl: x`) était
+  acceptée : un document déjà indexé peut donc en porter une. Elle ne disparaît
+  que lorsque son fichier est de nouveau analysé. `reindex` ne relit pas les
+  fichiers et `add` ignore ceux qui n'ont pas changé : supprimez ces documents,
+  puis indexez-les de nouveau.
 - **Branches des sections markdown.** Jusqu'ici, `markdown.Parse` pouvait
   remplacer le dernier identifiant de la branche d'une section par celui d'une
   section sœur. Seuls les documents dont le premier titre n'ouvre pas le

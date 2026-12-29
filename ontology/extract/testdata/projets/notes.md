@@ -1,0 +1,5 @@
+# Notes
+
+### Technologies utilisées
+
+- Cobol

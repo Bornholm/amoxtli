@@ -21,6 +21,7 @@
 | `blob` / `blob/fs` / `blob/gorm` | Stockage des images adressé par contenu (`amoxtli://images/<hash>`) : interface + backend fichiers et backend base (SQLite/PostgreSQL), suite de conformance partagée (`blob/testsuite`) |
 | `task` / `task/memory` / `task/gorm` | Exécution de tâches asynchrones : contrat `task.Runner`, runner en mémoire, runner persistant gorm (reprise au démarrage) |
 | `ingest` / `ingest/gorm` | Pipeline d'ingestion + magasin de documents (SQLite ou PostgreSQL), index de références de blobs pour le ramasse-miettes |
+| `ontology` / `ontology/extract` / `ontology/query` / `ontology/yamlconfig` | Faits datés énoncés par les documents : schéma, règles d'extraction, requêtes, configuration YAML ([ontology.md](ontology.md)) |
 | `backup` | Abstraction snapshot/restore (index, documents, blobs) |
 | `eval` / `eval/hfqa` | Harnais d'évaluation de la pertinence (Recall@k / MRR / nDCG@k, segmentation par langue) + loader de jeux QA Hugging Face (format SQuAD) |
 | `telemetry` | Intégration OpenTelemetry : tracer/meter partagés + instruments (latence recherche, coût LLM, descriptions d'images) |
