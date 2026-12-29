@@ -7,6 +7,7 @@ import (
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/internal/stagectx"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology"
 	"github.com/pkg/errors"
 	"golang.org/x/sync/errgroup"
 )
@@ -26,6 +27,9 @@ type Result struct {
 	Results   []*index.SearchResult
 	Grounding *GroundingResult
 	Rounds    int
+	// Facts are those about the entities named by the query. The orchestrator
+	// leaves them empty: its caller sets them.
+	Facts []ontology.EntityFacts
 }
 
 // GroundingMode selects what the evaluator's relevance signal does to the

@@ -690,6 +690,10 @@ type SearchOptions struct {
 	Filter index.Filter
 	// Cursor resumes pagination after a previous SearchPage (empty = first page).
 	Cursor string
+	// Facts adds the facts about the entities named by the query, at most
+	// FactsLimit for each of them (see WithSearchFacts).
+	Facts      bool
+	FactsLimit int
 	// Profile, when set, restricts the optional stages run for this search
 	// (see WithSearchProfile).
 	Profile *SearchProfile
@@ -712,6 +716,16 @@ func (o *SearchOptions) stageContext(ctx context.Context) context.Context {
 
 // SearchOption configures a Search call.
 type SearchOption func(*SearchOptions)
+
+func newSearchOptions(funcs []SearchOption) *SearchOptions {
+	opts := &SearchOptions{
+		MaxResults: 5,
+	}
+	for _, fn := range funcs {
+		fn(opts)
+	}
+	return opts
+}
 
 // WithSearchProfile restricts, for this search, the optional stages to those
 // of the profile: a stage outside it is skipped even when configured. It never
@@ -743,6 +757,24 @@ func WithSearchCollections(ids ...model.CollectionID) SearchOption {
 func WithSearchFilter(conditions ...index.Condition) SearchOption {
 	return func(o *SearchOptions) {
 		o.Filter = index.Filter(conditions)
+	}
+}
+
+// WithSearchFacts adds to a SearchPage, or to the result of SearchIterative, the
+// facts about the entities the query names: at most limit for each entity, or
+// all of them when it is 0. It requires WithOntology.
+//
+// The results and their order do not change. The facts come from the documents
+// the collections and the filter of the search allow, and only with the first
+// page: they would be the same with the next ones. Search, which returns
+// nothing but results, ignores this option.
+//
+// Names are recognized as ontology.About tells, without any LLM. The resolvers
+// of the schema are asked for each group of words of the query, hundreds of
+// times for a long one: they should answer from memory.
+func WithSearchFacts(limit int) SearchOption {
+	return func(o *SearchOptions) {
+		o.Facts, o.FactsLimit = true, limit
 	}
 }
 

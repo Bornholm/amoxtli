@@ -19,6 +19,7 @@ import (
 	"github.com/bornholm/amoxtli/llmx"
 	"github.com/bornholm/amoxtli/markdown/imagetext"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/retrieval"
 	"github.com/bornholm/amoxtli/task"
 	taskGorm "github.com/bornholm/amoxtli/task/gorm"
@@ -425,6 +426,9 @@ type SearchPage struct {
 	// failed under fail-open). It is the same verdict CheckGrounding would
 	// return, exposed here so callers need not re-run the evaluation.
 	Grounding *retrieval.GroundingResult
+	// Facts are those about the entities named by the query, in its order, when
+	// asked for with WithSearchFacts.
+	Facts []ontology.EntityFacts
 }
 
 // Search performs a semantic search across the indexed documents. It returns a
@@ -434,7 +438,7 @@ type SearchPage struct {
 func (c *Codex) Search(ctx context.Context, query string, funcs ...SearchOption) ([]*index.SearchResult, error) {
 	// candidatePool 0: let the Manager size the pool (cheap for plain searches,
 	// larger automatically when a filter/reranker is active).
-	page, err := c.searchPage(ctx, query, 0, funcs...)
+	page, err := c.searchPage(ctx, query, 0, newSearchOptions(funcs))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -447,10 +451,24 @@ func (c *Codex) Search(ctx context.Context, query string, funcs ...SearchOption)
 // Search it always over-fetches a bounded candidate window so that a next
 // cursor can be produced from the first page.
 func (c *Codex) SearchPage(ctx context.Context, query string, funcs ...SearchOption) (*SearchPage, error) {
-	return c.searchPage(ctx, query, searchCandidatePool, funcs...)
+	opts := newSearchOptions(funcs)
+
+	// Before the search, which costs more, for a mistake to show at once.
+	facts, err := c.searchFacts(ctx, query, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	page, err := c.searchPage(ctx, query, searchCandidatePool, opts)
+	if err != nil {
+		return nil, err
+	}
+	page.Facts = facts
+
+	return page, nil
 }
 
-func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int, funcs ...SearchOption) (page *SearchPage, err error) {
+func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int, opts *SearchOptions) (page *SearchPage, err error) {
 	start := time.Now()
 	ctx, span := telemetry.Tracer().Start(ctx, "amoxtli.Search",
 		trace.WithAttributes(attribute.Int(telemetry.AttrQueryLength, len(query))),
@@ -471,13 +489,6 @@ func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int,
 		}
 		span.End()
 	}()
-
-	opts := &SearchOptions{
-		MaxResults: 5,
-	}
-	for _, fn := range funcs {
-		fn(opts)
-	}
 
 	ctx = opts.stageContext(ctx)
 
@@ -563,11 +574,11 @@ func (c *Codex) CheckGrounding(ctx context.Context, query string, results []*ind
 // and from CheckGrounding; with none of the orchestration options enabled it is
 // equivalent to Search.
 func (c *Codex) SearchIterative(ctx context.Context, query string, funcs ...SearchOption) (*retrieval.Result, error) {
-	opts := &SearchOptions{
-		MaxResults: 5,
-	}
-	for _, fn := range funcs {
-		fn(opts)
+	opts := newSearchOptions(funcs)
+
+	facts, err := c.searchFacts(ctx, query, opts)
+	if err != nil {
+		return nil, err
 	}
 
 	// The orchestrator's search function only takes collections: the filter
@@ -578,6 +589,7 @@ func (c *Codex) SearchIterative(ctx context.Context, query string, funcs ...Sear
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+	result.Facts = facts
 
 	return result, nil
 }

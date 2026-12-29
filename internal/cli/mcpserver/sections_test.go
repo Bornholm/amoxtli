@@ -299,7 +299,7 @@ func TestRenderResultsReportsOmittedSections(t *testing.T) {
 		Sections: sectionIDs("a", "b", "c", "d"),
 	}}
 
-	rendered, renderErr := srv.renderResults(t.Context(), results, 2)
+	rendered, renderErr := srv.renderResults(t.Context(), results, 2, srv.maxContentChars)
 	if renderErr != nil {
 		t.Fatalf("could not render results: %+v", renderErr)
 	}

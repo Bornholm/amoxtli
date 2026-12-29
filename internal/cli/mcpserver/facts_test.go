@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -89,9 +90,66 @@ rules:
 		t.Errorf("unexpected entities with a filter: %+v", entities)
 	}
 
+	var searched searchOutput
+	result = call("search", map[string]any{"query": "what about CONCURRENCY?", "facts": true})
+	decodeStructured(t, result.StructuredContent, &searched)
+	if len(searched.Facts) != 1 || searched.Facts[0].Entity.ID != "concurrency" || searched.Facts[0].Total != 1 || searched.Facts[0].Facts[0].Relation != "covers" {
+		t.Errorf("unexpected facts: %+v", searched.Facts)
+	}
+	searched = searchOutput{}
+	result = call("search", map[string]any{"query": "what about CONCURRENCY?"})
+	decodeStructured(t, result.StructuredContent, &searched)
+	if len(searched.Facts) != 0 || len(searched.Results) == 0 {
+		t.Errorf("unexpected answer: %+v", searched)
+	}
+
 	// A mistake is explained to the agent.
 	result = call("query_facts", map[string]any{"query": `MATCH (d)-[:owns]->(t) RETURN d`})
 	if text, ok := result.Content[0].(*mcp.TextContent); !result.IsError || !ok || !strings.Contains(text.Text, "known: covers") {
 		t.Errorf("unexpected answer: %+v", result.Content)
+	}
+}
+
+func TestShareWithFacts(t *testing.T) {
+	var about []query.RenderedAbout
+	for _, name := range []string{"a", "b", "c"} {
+		e := query.RenderedAbout{Entity: query.RenderedEntity{ID: name}, Total: 30}
+		for range 10 {
+			e.Facts = append(e.Facts, query.RenderedFact{Relation: strings.Repeat("r", 100)})
+		}
+		about = append(about, e)
+	}
+
+	kept, left, err := shareWithFacts(about, 4000)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	encoded, err := json.Marshal(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > 2000 || left < 2000 || left > 4000-len(encoded) {
+		t.Errorf("%d bytes of facts leave %d characters out of 4000", len(encoded), left)
+	}
+	for _, e := range kept {
+		if len(kept) != 3 || len(e.Facts) == 0 || len(e.Facts) == 10 || e.Total != 30 {
+			t.Errorf("unexpected share: %d entities, %d facts out of %d", len(kept), len(e.Facts), e.Total)
+		}
+	}
+
+	// An entity too long to fit does not take the next ones, nor their facts,
+	// with it, and characters are counted rather than bytes.
+	long := query.RenderedAbout{Entity: query.RenderedEntity{ID: strings.Repeat("l", 3000)}}
+	short := query.RenderedAbout{Entity: query.RenderedEntity{ID: strings.Repeat("é", 1500)}, Facts: []query.RenderedFact{{Relation: "short"}}, Total: 1}
+	if kept, _, _ := shareWithFacts([]query.RenderedAbout{long, short}, 4000); len(kept) != 1 || len(kept[0].Facts) != 1 || kept[0].Facts[0].Relation != "short" {
+		t.Errorf("unexpected share after a long entity: %+v", kept)
+	}
+
+	// Too small a budget, and none.
+	if kept, left, _ := shareWithFacts(about, 20); len(kept) != 0 || left != 20 {
+		t.Errorf("unexpected share of a small budget: %d entities, %d left", len(kept), left)
+	}
+	if kept, left, _ := shareWithFacts(about, 0); len(kept[0].Facts) != 10 || left != 0 {
+		t.Errorf("unexpected share without a budget: %d facts, %d left", len(kept[0].Facts), left)
 	}
 }

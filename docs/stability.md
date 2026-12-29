@@ -56,9 +56,10 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   la (ré)indexation, un index antérieur reste lisible mais ses documents ne sont
   filtrables qu'après réindexation ;
 - l'ontologie, **expérimentale** : `ontology` et ses sous-packages,
-  `WithOntology`, `Codex.QueryFacts`, `Codex.Entities`, `Codex.RebuildFacts`, `Codex.SuggestOntology`, le
-  langage de requête et la table `document_facts`. Les faits sont dérivés des
-  documents : `RebuildFacts` suffit à les refaire après un changement.
+  `WithOntology`, `Codex.QueryFacts`, `Codex.Entities`, `Codex.RebuildFacts`,
+  `Codex.SuggestOntology`, `WithSearchFacts`, le langage de requête et la table
+  `document_facts`. Les faits sont dérivés des documents : `RebuildFacts` suffit
+  à les refaire après un changement.
 
 ## Changements de comportement à surveiller
 

@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/bornholm/amoxtli"
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/index/filterexpr"
 	"github.com/bornholm/amoxtli/internal/cli/runtime"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology/query"
 	"github.com/bornholm/amoxtli/retrieval"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -30,7 +33,11 @@ type searchOutput struct {
 	NextCursor string                     `json:"next_cursor,omitempty"`
 	Grounding  *retrieval.GroundingResult `json:"grounding,omitempty"`
 	Rounds     int                        `json:"rounds,omitempty"`
+	Facts      []query.RenderedAbout      `json:"facts,omitempty"`
 }
+
+// searchFactsLimit bounds the facts shown for each entity.
+const searchFactsLimit = 10
 
 func newSearchCommand(opts *rootOptions) *cobra.Command {
 	var (
@@ -40,6 +47,7 @@ func newSearchCommand(opts *rootOptions) *cobra.Command {
 		cursor      string
 		deep        bool
 		noContent   bool
+		facts       bool
 	)
 
 	cmd := &cobra.Command{
@@ -49,7 +57,7 @@ func newSearchCommand(opts *rootOptions) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			query := args[0]
+			text := args[0]
 
 			conditions, err := filterexpr.ParseFilters(filters)
 			if err != nil {
@@ -92,10 +100,17 @@ func newSearchCommand(opts *rootOptions) *cobra.Command {
 				searchOpts = append(searchOpts, amoxtli.WithSearchCursor(cursor))
 			}
 
+			if facts {
+				if rt.Codex.Ontology() == nil {
+					return errors.New("--facts requires an ontology: set ontology.path in config.yaml")
+				}
+				searchOpts = append(searchOpts, amoxtli.WithSearchFacts(searchFactsLimit))
+			}
+
 			output := &searchOutput{}
 
 			if deep {
-				result, err := rt.Codex.SearchIterative(ctx, query, searchOpts...)
+				result, err := rt.Codex.SearchIterative(ctx, text, searchOpts...)
 				if err != nil {
 					return errors.WithStack(err)
 				}
@@ -106,8 +121,9 @@ func newSearchCommand(opts *rootOptions) *cobra.Command {
 				}
 				output.Grounding = result.Grounding
 				output.Rounds = result.Rounds
+				output.Facts = query.RenderAbout(result.Facts, 0)
 			} else {
-				page, err := rt.Codex.SearchPage(ctx, query, searchOpts...)
+				page, err := rt.Codex.SearchPage(ctx, text, searchOpts...)
 				if errors.Is(err, amoxtli.ErrCursorFilterMismatch) {
 					return errors.Errorf("--cursor was issued for a different --filter; drop --cursor to restart from the first page")
 				}
@@ -120,6 +136,7 @@ func newSearchCommand(opts *rootOptions) *cobra.Command {
 					return err
 				}
 				output.NextCursor = page.NextCursor
+				output.Facts = query.RenderAbout(page.Facts, 0)
 
 				// When grounding is enabled, surface the confidence verdict on a
 				// plain search too. It was already computed during SearchPage, so
@@ -145,6 +162,7 @@ func newSearchCommand(opts *rootOptions) *cobra.Command {
 	flags.StringArrayVar(&filters, "filter", nil, "metadata filter (key=value, key!=value, key>value..., key? if set, !key if unset, repeatable)")
 	flags.StringVar(&cursor, "cursor", "", "resume pagination from a previous next_cursor")
 	flags.BoolVar(&deep, "deep", false, "iterative retrieval driven by an LLM (requires llm.chat)")
+	flags.BoolVar(&facts, "facts", false, "also show the facts about the entities named by the query (requires an ontology)")
 	flags.BoolVar(&noContent, "no-content", false, "do not fetch and display section contents")
 
 	return cmd
@@ -203,6 +221,8 @@ func printSearchOutput(cmd *cobra.Command, output *searchOutput) {
 	out := cmd.OutOrStdout()
 	p := newPalette(out)
 
+	printSearchFacts(out, p, output.Facts)
+
 	if len(output.Results) == 0 {
 		_, _ = fmt.Fprintln(out, "No results.")
 		return
@@ -246,5 +266,39 @@ func printSearchOutput(cmd *cobra.Command, output *searchOutput) {
 
 	if output.NextCursor != "" {
 		_, _ = fmt.Fprintf(out, "\n%sMore results:%s --cursor %q\n", p.dim, p.reset, output.NextCursor)
+	}
+}
+
+// printSearchFacts shows the facts before the results, which are longer.
+func printSearchFacts(out io.Writer, p palette, about []query.RenderedAbout) {
+	// Texts come from the documents, and may hold line breaks.
+	flat := func(value any) string {
+		if entity, ok := value.(query.RenderedEntity); ok {
+			value = entity.Label
+		}
+		return excerpt(fmt.Sprint(value), 100)
+	}
+
+	for _, e := range about {
+		_, _ = fmt.Fprintf(out, "%s%s%s %s(%s)%s\n", p.bold, flat(e.Entity), p.reset, p.dim, e.Entity.Type, p.reset)
+
+		for _, fact := range e.Facts {
+			var dates []string
+			for _, date := range []struct{ name, value string }{{"from", fact.From}, {"to", fact.To}, {"ended by", fact.EndedBy}, {"stated", fact.Observed}} {
+				if date.value != "" {
+					dates = append(dates, date.name+" "+date.value)
+				}
+			}
+			suffix := ""
+			if len(dates) > 0 {
+				suffix = "  " + p.dim + strings.Join(dates, ", ") + p.reset
+			}
+			_, _ = fmt.Fprintf(out, "   %s•%s %s %s%s%s %s%s\n", p.cyan, p.reset, flat(fact.Subject), p.dim, fact.Relation, p.reset, flat(fact.Object), suffix)
+		}
+
+		if len(e.Facts) < e.Total {
+			_, _ = fmt.Fprintf(out, "   %s%d facts out of %d%s\n", p.dim, len(e.Facts), e.Total, p.reset)
+		}
+		_, _ = fmt.Fprintln(out)
 	}
 }

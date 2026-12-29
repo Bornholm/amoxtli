@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
+	"unicode/utf8"
 
 	"github.com/bornholm/amoxtli"
 	"github.com/bornholm/amoxtli/index/filterexpr"
@@ -16,6 +18,10 @@ const (
 	maxFactRows     = 500
 	// maxFactEvidence bounds the passages given for each row.
 	maxFactEvidence = 3
+	// maxSearchFacts bounds the facts of each entity given along with a search.
+	maxSearchFacts = 10
+	// maxSearchFactEvidence bounds the passages of each of them.
+	maxSearchFactEvidence = 1
 )
 
 type queryFactsInput struct {
@@ -119,4 +125,70 @@ func (s *Server) handleListEntities(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 
 	return nil, out, nil
+}
+
+// shareWithFacts fits the facts into half of the content budget of a response,
+// and returns what they leave to the sections. The first facts of every entity
+// are kept before the next ones; those dropped still count in the totals. A
+// budget of 0 means no limit.
+func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAbout, int, error) {
+	if budget <= 0 || len(about) == 0 {
+		return about, budget, nil
+	}
+
+	// The list has two brackets, and one separator less than elements.
+	remaining := budget/2 - 1
+	size := func(value any) (int, error) {
+		encoded, err := json.Marshal(value)
+		// In characters, as the content of the sections, with the separator.
+		return utf8.RuneCount(encoded) + 1, errors.WithStack(err)
+	}
+
+	kept := make([]query.RenderedAbout, 0, len(about))
+	// sources holds the facts of each entity kept.
+	sources := make([][]query.RenderedFact, 0, len(about))
+	for _, e := range about {
+		header := e
+		header.Facts = []query.RenderedFact{}
+		length, err := size(header)
+		if err != nil {
+			return nil, 0, err
+		}
+		if length > remaining {
+			continue
+		}
+		remaining -= length
+		kept = append(kept, header)
+		sources = append(sources, e.Facts)
+	}
+
+	if len(kept) == 0 {
+		return kept, budget, nil
+	}
+
+	for rank := 0; ; rank++ {
+		added := false
+		for i := range kept {
+			// A fact is only kept after the previous ones, which come first for
+			// a reason.
+			if len(kept[i].Facts) != rank || rank >= len(sources[i]) {
+				continue
+			}
+			length, err := size(sources[i][rank])
+			if err != nil {
+				return nil, 0, err
+			}
+			if length > remaining {
+				continue
+			}
+			remaining -= length
+			kept[i].Facts = append(kept[i].Facts, sources[i][rank])
+			added = true
+		}
+		if !added {
+			break
+		}
+	}
+
+	return kept, budget - (budget/2 - remaining), nil
 }

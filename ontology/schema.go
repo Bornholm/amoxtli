@@ -306,6 +306,26 @@ func (s *Schema) resolvers(typeName string) []typedResolver {
 	return resolvers
 }
 
+// ask returns the entity a resolver knows under a name, once checked.
+func (s *Schema) ask(ctx context.Context, resolver typedResolver, mention string) (EntityRef, bool, error) {
+	ref, found, err := resolver.Resolve(ctx, mention)
+	if err != nil {
+		return EntityRef{}, false, errors.Wrapf(err, "could not resolve %s %q", resolver.typeName, mention)
+	}
+	if !found {
+		return EntityRef{}, false, nil
+	}
+
+	if ref.Type == "" {
+		ref.Type = resolver.typeName
+	}
+	if ref.ID == "" || !s.IsA(ref.Type, resolver.typeName) {
+		return EntityRef{}, false, errors.Errorf("the resolver of type %q returned an invalid entity %q of type %q for %q", resolver.typeName, ref.ID, ref.Type, mention)
+	}
+
+	return ref, true, nil
+}
+
 // Resolve returns the entity of the given type a text designates.
 //
 // The resolver of the type is asked first, then those of its subtypes in
@@ -321,22 +341,9 @@ func (s *Schema) Resolve(ctx context.Context, typeName, mention string) (EntityR
 	mention = strings.Join(strings.Fields(mention), " ")
 
 	for _, resolver := range s.resolvers(typeName) {
-		ref, found, err := resolver.Resolve(ctx, mention)
-		if err != nil {
-			return EntityRef{}, errors.Wrapf(err, "could not resolve %s %q", typeName, mention)
+		if ref, found, err := s.ask(ctx, resolver, mention); err != nil || found {
+			return ref, err
 		}
-		if !found {
-			continue
-		}
-
-		if ref.Type == "" {
-			ref.Type = resolver.typeName
-		}
-		if ref.ID == "" || !s.IsA(ref.Type, resolver.typeName) {
-			return EntityRef{}, errors.Errorf("the resolver of type %q returned an invalid entity %q of type %q for %q", resolver.typeName, ref.ID, ref.Type, mention)
-		}
-
-		return ref, nil
 	}
 
 	if def.Closed {
