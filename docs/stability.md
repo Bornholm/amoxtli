@@ -54,7 +54,11 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   ajoutées par ces deux backends (`document_metadata`,
   `amoxtli_document_metadata`) suivent le même statut : elles se remplissent à
   la (ré)indexation, un index antérieur reste lisible mais ses documents ne sont
-  filtrables qu'après réindexation.
+  filtrables qu'après réindexation ;
+- l'ontologie, **expérimentale** : `ontology` et ses sous-packages,
+  `WithOntology`, `Codex.QueryFacts`, `Codex.Entities`, `Codex.RebuildFacts`, le
+  langage de requête et la table `document_facts`. Les faits sont dérivés des
+  documents : `RebuildFacts` suffit à les refaire après un changement.
 
 ## Changements de comportement à surveiller
 

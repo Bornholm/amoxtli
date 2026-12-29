@@ -26,6 +26,15 @@ type Config struct {
 	Indexing  IndexingConfig  `yaml:"indexing"`
 	Images    ImagesConfig    `yaml:"images"`
 	MCP       MCPConfig       `yaml:"mcp"`
+	Ontology  OntologyConfig  `yaml:"ontology"`
+}
+
+// OntologyConfig enables the extraction of facts from the documents.
+type OntologyConfig struct {
+	// Path is the file declaring the types, the relations and the extraction
+	// rules (see ontology/yamlconfig), relative to the .amoxtli directory. Empty
+	// extracts nothing.
+	Path string `yaml:"path"`
 }
 
 // MCPConfig tunes what the MCP server hands back to its client. It is a

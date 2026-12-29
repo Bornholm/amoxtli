@@ -257,6 +257,7 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 | `sync <dir> [-c collection] [--filter glob] [--base-dir d] [--dry-run] [--no-wait] [--no-ignore] [--no-file-metadata] [--timeout d]` | Synchronise l'index avec une arborescence (indexe, ignore l'inchangé, supprime les disparus) |
 | `search <requête> [-n N] [-c coll] [--filter k=v] [--cursor c] [--deep] [--no-content]` | Recherche (—`--deep` = itérative LLM) |
 | `doc list\|show\|delete` | Inspecte et supprime des documents (suppression par lot via filtres) |
+| `facts query\|entities\|schema\|rebuild` | Interroge les [faits](#faits) extraits des documents |
 | `collection create\|list\|show\|rename\|describe\|stats\|delete` | Gère les collections |
 | `image list\|get` | Liste les images stockées et en extrait une |
 | `task list\|show\|cancel` | Suit les tâches d'indexation |
@@ -287,6 +288,31 @@ la sémantique « SQL NULL-like » (voir
 [docs/architecture.md](architecture.md#sémantique-du-filtre)) ; pour cibler
 l'absence, utiliser `--filter '!type'`. Les clés sont limitées à
 `[A-Za-z0-9_-]` (128 caractères max) ; une clé hors de ce jeu est rejetée.
+
+### Faits
+
+Avec une ontologie, l'indexation extrait aussi les faits que les documents
+énoncent. Le fichier, relatif au dossier `.amoxtli`, déclare les types, les
+relations et les règles d'extraction (voir
+[docs/ontology.md](ontology.md#configuration-yaml)) :
+
+```yaml
+ontology:
+  path: ontology.yaml
+```
+
+```bash
+amoxtli facts rebuild       # après avoir ajouté ou modifié l'ontologie
+amoxtli facts schema        # types et relations
+amoxtli facts entities --type Projet --search sheila
+amoxtli facts query 'MATCH (p:Projet)-[:client]->({name: "Acme"}) RETURN p'
+amoxtli facts query 'MATCH (p)-[r:responsable]->(qui) WHERE at(r, "2019") RETURN p, qui'
+```
+
+`facts rebuild` relit les documents déjà indexés et liste les valeurs qui n'ont
+donné aucun fait : c'est le moyen de mettre au point une règle. `query` et
+`entities` acceptent `-c/--collection` et `--filter`, qui restreignent les
+documents dont les faits sont lus.
 
 ### Métadonnées de fichier
 
@@ -445,7 +471,7 @@ amoxtli search --deep "comment fonctionne le grounding ?"   # nécessite llm.cha
 
 ## Serveur MCP
 
-Le serveur MCP expose quatre outils en lecture seule : `search` (contenu des
+Le serveur MCP expose par défaut quatre outils en lecture seule : `search` (contenu des
 sections inline, option `filters` — mêmes expressions que `--filter`,
 ex. `["type=code", "language=go"]`), `fetch_sections`, `list_collections` et
 `list_documents`.
@@ -472,6 +498,11 @@ chaque section renvoyée indique sa `total_length` et, s'il reste du contenu, le
 un champ `metadata`. L'agent découvre ainsi les clés et valeurs réellement
 indexées, et peut les réinjecter dans `filters` au tour suivant sans les
 deviner.
+
+Avec une [ontologie](#faits), deux outils s'ajoutent : `query_facts`, dont la
+description donne à l'agent le langage de requête et les relations du schéma, et
+`list_entities`. `query_facts` renvoie 50 lignes sans `LIMIT` (500 au plus) et
+trois passages par ligne, à lire avec `fetch_sections`.
 
 La profondeur de recherche n'est pas un paramètre d'outil : elle relève de la
 configuration de l'espace de travail. Avec `retrieval.iterative.enabled: true`,

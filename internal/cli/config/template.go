@@ -249,6 +249,14 @@ mcp:
   # 0 = default (10000), negative = no bound.
   max_content_chars: 0
 
+# Facts extracted from the documents, to be queried with "amoxtli facts" and the
+# query_facts MCP tool. The file, relative to this directory, declares the types,
+# the relations and the extraction rules: see docs/ontology.md. After changing
+# it, run "amoxtli facts rebuild".
+#
+# ontology:
+#   path: ontology.yaml
+
 indexing:
   # 0 defers to the library defaults.
   max_words_per_section: 0

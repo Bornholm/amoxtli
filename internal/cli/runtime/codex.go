@@ -21,6 +21,7 @@ import (
 	"github.com/bornholm/amoxtli/internal/cli/workspace"
 	"github.com/bornholm/amoxtli/llmx"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology/yamlconfig"
 	"github.com/bornholm/amoxtli/retrieval"
 	"github.com/bornholm/amoxtli/retrieval/indecisrel"
 	"github.com/bornholm/amoxtli/sourcecode"
@@ -224,6 +225,14 @@ func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, comm
 		opts = append(opts, amoxtli.WithPersistentTasks(ws.StagingDir()))
 	}
 
+	if cfg.Ontology.Path != "" {
+		ontology, err := loadOntology(ws.Resolve(cfg.Ontology.Path))
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, amoxtli.WithOntology(ontology.Schema, ontology.Rules))
+	}
+
 	codex, err := amoxtli.New(ctx, opts...)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -232,6 +241,18 @@ func Open(ctx context.Context, ws *workspace.Workspace, cfg *config.Config, comm
 	rt.Codex = codex
 
 	return rt, nil
+}
+
+func loadOntology(path string) (*yamlconfig.Config, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not open the ontology")
+	}
+	defer file.Close()
+
+	ontology, err := yamlconfig.Parse(file)
+
+	return ontology, errors.Wrapf(err, "could not load the ontology %s", path)
 }
 
 // openStore opens the document store selected by cfg.Store.Driver.

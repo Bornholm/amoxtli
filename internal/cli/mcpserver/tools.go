@@ -180,6 +180,10 @@ func (s *Server) registerTools(iterative, groundingEnabled bool) {
 		Description: "List indexed documents, optionally restricted to a collection or source pattern. Returns one page at a time: total is the number of matching documents, page walks through them.",
 	}, s.handleListDocuments)
 
+	if s.rt.Codex.Ontology() != nil {
+		s.registerFacts()
+	}
+
 	// Only advertise image retrieval when there is a store to serve from,
 	// mirroring how iterative/grounding are conditioned on their configuration.
 	if s.rt.Codex.Blobs() != nil {
