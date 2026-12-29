@@ -89,7 +89,7 @@ func dropFormerFacts(db *gorm.DB) error {
 		return nil
 	}
 
-	slog.Warn("the facts were stored in a former layout and are dropped: they must be rebuilt")
+	slog.Warn("the facts were stored in a former layout and are dropped: run `amoxtli facts rebuild`, or call Codex.RebuildFacts")
 
 	return errors.WithStack(migrator.DropTable(&DocumentFact{}))
 }

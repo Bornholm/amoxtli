@@ -249,6 +249,8 @@ MATCH (m)-[:member_of]->({name: "example.net/app/store.Store"}) RETURN m.short_n
   d'une structure du même fichier. Sur trois projets comparés au compilateur,
   cela donne de 81 à 86 % des appels. Les autres manquent : une réponse vide ne
   prouve pas qu'une fonction est inutilisée.
+- **Un fichier qui contient `import . "paquet"`** ne donne pas ses appels vers les
+  autres fichiers de son propre paquet : rien n'y dit d'où vient un nom seul.
 - **Une conversion vers un type d'un autre fichier** (`time.Duration(n)`) compte
   comme un appel. Ajoutez `kind: "function"` pour l'écarter, quand le symbole est
   dans le corpus.
