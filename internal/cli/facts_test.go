@@ -103,3 +103,49 @@ func TestCLIFacts(t *testing.T) {
 		t.Errorf("expected the mistake to be located, got %v", err)
 	}
 }
+
+func TestCLIFactsSuggest(t *testing.T) {
+	root := t.TempDir()
+
+	var files []string
+	for _, name := range []string{"boreal", "austral", "zenith"} {
+		path := filepath.Join(root, name+".md")
+		if err := os.WriteFile(path, []byte("---\nowner: ["+name[:1]+", ada]\n---\n\n# "+name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, path)
+	}
+
+	mustRunCLI(t, "-C", root, "init")
+	if _, err := runCLI(t, "-C", root, "facts", "suggest"); err == nil || !strings.Contains(err.Error(), "extends: documents") {
+		t.Errorf("expected to be told about the default model, got %v", err)
+	}
+	mustRunCLI(t, append([]string{"-C", root, "add"}, files...)...)
+
+	// File metadata are not suggested.
+	if output := mustRunCLI(t, "-C", root, "facts", "suggest"); !strings.Contains(output, "{name: owner,") || strings.Contains(output, "mtime") || strings.Contains(output, "size") {
+		t.Errorf("unexpected output: %s", output)
+	}
+
+	ontology := filepath.Join(root, ".amoxtli", "ontology.yaml")
+	mustRunCLI(t, "-C", root, "facts", "suggest", "-o", ontology)
+	if _, err := runCLI(t, "-C", root, "facts", "suggest", "-o", ontology); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("expected the file to be kept, got %v", err)
+	}
+
+	config, err := os.OpenFile(filepath.Join(root, ".amoxtli", "config.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.WriteString("\nontology:\n  path: ontology.yaml\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	mustRunCLI(t, "-C", root, "facts", "rebuild")
+	if output := mustRunCLI(t, "-C", root, "facts", "query", `MATCH (d)-[:owner]->({name: "z"}) RETURN d`); !strings.Contains(output, "zenith") || strings.Contains(output, "boreal") {
+		t.Errorf("unexpected output: %s", output)
+	}
+}

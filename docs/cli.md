@@ -257,7 +257,7 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 | `sync <dir> [-c collection] [--filter glob] [--base-dir d] [--dry-run] [--no-wait] [--no-ignore] [--no-file-metadata] [--timeout d]` | Synchronise l'index avec une arborescence (indexe, ignore l'inchangé, supprime les disparus) |
 | `search <requête> [-n N] [-c coll] [--filter k=v] [--cursor c] [--deep] [--no-content]` | Recherche (—`--deep` = itérative LLM) |
 | `doc list\|show\|delete` | Inspecte et supprime des documents (suppression par lot via filtres) |
-| `facts query\|entities\|schema\|rebuild` | Interroge les [faits](#faits) extraits des documents |
+| `facts suggest\|query\|entities\|schema\|rebuild` | Interroge les [faits](#faits) extraits des documents |
 | `collection create\|list\|show\|rename\|describe\|stats\|delete` | Gère les collections |
 | `image list\|get` | Liste les images stockées et en extrait une |
 | `task list\|show\|cancel` | Suit les tâches d'indexation |
@@ -302,12 +302,18 @@ ontology:
 ```
 
 ```bash
+amoxtli facts suggest -o .amoxtli/ontology.yaml   # ébauche tirée des documents indexés
 amoxtli facts rebuild       # après avoir ajouté ou modifié l'ontologie
 amoxtli facts schema        # types et relations
 amoxtli facts entities --type Projet --search sheila
 amoxtli facts query 'MATCH (p:Projet)-[:client]->({name: "Acme"}) RETURN p'
 amoxtli facts query 'MATCH (p)-[r:responsable]->(qui) WHERE at(r, "2019") RETURN p, qui'
 ```
+
+`facts suggest` propose une ontologie à relire et à renommer, d'après ce que les
+documents ont en commun (voir
+[docs/ontology.md](ontology.md#une-ébauche-tirée-du-corpus)). Elle n'écrase jamais
+un fichier existant.
 
 `facts rebuild` relit les documents déjà indexés et liste les valeurs qui n'ont
 donné aucun fait : c'est le moyen de mettre au point une règle. `query` et
