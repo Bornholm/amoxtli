@@ -717,6 +717,16 @@ func (o *SearchOptions) stageContext(ctx context.Context) context.Context {
 // SearchOption configures a Search call.
 type SearchOption func(*SearchOptions)
 
+func newSearchOptions(funcs []SearchOption) *SearchOptions {
+	opts := &SearchOptions{
+		MaxResults: 5,
+	}
+	for _, fn := range funcs {
+		fn(opts)
+	}
+	return opts
+}
+
 // WithSearchProfile restricts, for this search, the optional stages to those
 // of the profile: a stage outside it is skipped even when configured. It never
 // enables a stage the Codex was not configured with. Without a profile every

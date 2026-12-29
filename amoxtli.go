@@ -438,7 +438,7 @@ type SearchPage struct {
 func (c *Codex) Search(ctx context.Context, query string, funcs ...SearchOption) ([]*index.SearchResult, error) {
 	// candidatePool 0: let the Manager size the pool (cheap for plain searches,
 	// larger automatically when a filter/reranker is active).
-	page, err := c.searchPage(ctx, query, 0, funcs...)
+	page, err := c.searchPage(ctx, query, 0, newSearchOptions(funcs))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -451,10 +451,7 @@ func (c *Codex) Search(ctx context.Context, query string, funcs ...SearchOption)
 // Search it always over-fetches a bounded candidate window so that a next
 // cursor can be produced from the first page.
 func (c *Codex) SearchPage(ctx context.Context, query string, funcs ...SearchOption) (*SearchPage, error) {
-	opts := &SearchOptions{}
-	for _, fn := range funcs {
-		fn(opts)
-	}
+	opts := newSearchOptions(funcs)
 
 	// Before the search, which costs more, for a mistake to show at once.
 	facts, err := c.searchFacts(ctx, query, opts)
@@ -462,7 +459,7 @@ func (c *Codex) SearchPage(ctx context.Context, query string, funcs ...SearchOpt
 		return nil, err
 	}
 
-	page, err := c.searchPage(ctx, query, searchCandidatePool, funcs...)
+	page, err := c.searchPage(ctx, query, searchCandidatePool, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +468,7 @@ func (c *Codex) SearchPage(ctx context.Context, query string, funcs ...SearchOpt
 	return page, nil
 }
 
-func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int, funcs ...SearchOption) (page *SearchPage, err error) {
+func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int, opts *SearchOptions) (page *SearchPage, err error) {
 	start := time.Now()
 	ctx, span := telemetry.Tracer().Start(ctx, "amoxtli.Search",
 		trace.WithAttributes(attribute.Int(telemetry.AttrQueryLength, len(query))),
@@ -492,13 +489,6 @@ func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int,
 		}
 		span.End()
 	}()
-
-	opts := &SearchOptions{
-		MaxResults: 5,
-	}
-	for _, fn := range funcs {
-		fn(opts)
-	}
 
 	ctx = opts.stageContext(ctx)
 
@@ -584,12 +574,7 @@ func (c *Codex) CheckGrounding(ctx context.Context, query string, results []*ind
 // and from CheckGrounding; with none of the orchestration options enabled it is
 // equivalent to Search.
 func (c *Codex) SearchIterative(ctx context.Context, query string, funcs ...SearchOption) (*retrieval.Result, error) {
-	opts := &SearchOptions{
-		MaxResults: 5,
-	}
-	for _, fn := range funcs {
-		fn(opts)
-	}
+	opts := newSearchOptions(funcs)
 
 	facts, err := c.searchFacts(ctx, query, opts)
 	if err != nil {
