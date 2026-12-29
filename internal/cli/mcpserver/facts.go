@@ -136,11 +136,12 @@ func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAb
 		return about, budget, nil
 	}
 
-	remaining := budget / 2
+	// The list has two brackets, and one separator less than elements.
+	remaining := budget/2 - 1
 	size := func(value any) (int, error) {
 		encoded, err := json.Marshal(value)
-		// In characters, as the content of the sections.
-		return utf8.RuneCount(encoded), errors.WithStack(err)
+		// In characters, as the content of the sections, with the separator.
+		return utf8.RuneCount(encoded) + 1, errors.WithStack(err)
 	}
 
 	kept := make([]query.RenderedAbout, 0, len(about))
@@ -159,6 +160,10 @@ func shareWithFacts(about []query.RenderedAbout, budget int) ([]query.RenderedAb
 		remaining -= length
 		kept = append(kept, header)
 		sources = append(sources, e.Facts)
+	}
+
+	if len(kept) == 0 {
+		return kept, budget, nil
 	}
 
 	for rank := 0; ; rank++ {

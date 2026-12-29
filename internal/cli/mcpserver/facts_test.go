@@ -128,8 +128,7 @@ func TestShareWithFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The separators are not counted.
-	if len(encoded) > 2000+50 || left < 2000 || left > 4000-len(encoded)+50 {
+	if len(encoded) > 2000 || left < 2000 || left > 4000-len(encoded) {
 		t.Errorf("%d bytes of facts leave %d characters out of 4000", len(encoded), left)
 	}
 	for _, e := range kept {
