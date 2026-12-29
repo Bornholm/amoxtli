@@ -155,6 +155,7 @@ pages: 1500000
 		{"constant", extract.Const("x", "y"), []string{"x", "y"}},
 		{"first", extract.First(extract.Metadata("missing"), extract.Heading(2)), []string{"A & B & C"}},
 		{"split, a separator in another", extract.Split(extract.Const("a e b et c", "\x00d"), " e ", " et "), []string{"a", "b", "c", "\x00d"}},
+		{"metadata in another case", extract.Metadata("TITLE"), selected(t, doc, nil, extract.Metadata("title"))},
 		{"split", extract.Split(extract.Const("a, b/c", "d,,e"), ",", "/"), []string{"a", "b", "c", "d", "e"}},
 		{"field without scope", extract.Field("x"), []string{}},
 	} {
@@ -403,5 +404,23 @@ func TestResolverFailureFailsTheDocument(t *testing.T) {
 	})
 	if !errors.Is(err, failure) {
 		t.Errorf("expected the error of the resolver, got %v", err)
+	}
+}
+
+func TestLinks(t *testing.T) {
+	doc := parse(t, "file:///docs/a/guide.md", "See [one](../b/one.md#part), **[two](two%20words.md)** and [three][ref].\n\n"+
+		"[here](#top) [self](guide.md) [web](https://example.net/x.md) [mail](mailto:ada@example.net) ![image](image.png) [bad](%zz)\n\n[ref]: /three.md\n")
+
+	want := []string{"file:///docs/b/one.md", "file:///docs/a/two%20words.md", "file:///three.md"}
+	if got := selected(t, doc, nil, extract.Links()); !slices.Equal(got, want) {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+	if got := selected(t, doc, nil, extract.Source()); !slices.Equal(got, []string{"file:///docs/a/guide.md"}) {
+		t.Errorf("unexpected source: %q", got)
+	}
+
+	site := parse(t, "https://example.net/a/", "[b](/b?page=2) [other](https://example.org/b)")
+	if got := selected(t, site, nil, extract.Links()); !slices.Equal(got, []string{"https://example.net/b?page=2"}) {
+		t.Errorf("unexpected links of a site: %q", got)
 	}
 }
