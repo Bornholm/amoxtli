@@ -372,6 +372,7 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 	var document model.Document
 
 	var facts []ontology.Fact
+	saved := false
 
 	var reader io.ReadCloser
 
@@ -529,21 +530,26 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 			func(ctx context.Context) error {
 				events <- task.NewEvent(task.WithMessage("saving document"))
 
-				if err := h.store.SaveDocuments(ctx, document); err != nil {
+				save := func() error { return h.store.SaveDocuments(ctx, document) }
+				if h.facts != nil {
+					save = func() error { return h.facts.Store.SaveDocument(ctx, document, facts) }
+				}
+				if err := save(); err != nil {
 					return errors.WithStack(err)
 				}
 
-				if h.facts != nil {
-					if err := h.facts.Store.SaveFacts(ctx, document.Source(), facts); err != nil {
-						return errors.WithStack(err)
-					}
-				}
+				saved = true
 
 				events <- task.NewEvent(task.WithProgress(0.2), task.WithMessage("document saved"))
 
 				return nil
 			},
 			func(ctx context.Context) error {
+				// Nothing was written: the store still has the previous version.
+				if !saved {
+					return nil
+				}
+
 				if err := h.store.DeleteDocumentBySource(ctx, document.Source()); err != nil {
 					return errors.WithStack(err)
 				}

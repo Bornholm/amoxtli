@@ -83,16 +83,12 @@ func (s *Store) SaveFacts(ctx context.Context, source *url.URL, facts []ontology
 		return err
 	}
 
-	rows := make([]DocumentFact, len(facts))
-	for i, fact := range facts {
-		rows[i] = fromFact(fact)
-		// A fact that cannot be read back would fail every later query.
-		if _, err := rows[i].fact(source); err != nil {
-			return errors.Wrapf(err, "could not store a fact of relation %q", fact.Relation)
-		}
+	rows, err := factRows(source, facts)
+	if err != nil {
+		return err
 	}
 
-	err := s.withRetry(ctx, true, func(ctx context.Context, db *gorm.DB) error {
+	err = s.withRetry(ctx, true, func(ctx context.Context, db *gorm.DB) error {
 		var document Document
 		if err := db.Select("id").First(&document, "source = ?", source.String()).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -105,20 +101,64 @@ func (s *Store) SaveFacts(ctx context.Context, source *url.URL, facts []ontology
 			return errors.WithStack(err)
 		}
 
-		if len(rows) == 0 {
-			return nil
-		}
-
-		for i := range rows {
-			// Reset too: a retried transaction would insert the identifiers of
-			// the one rolled back.
-			rows[i].ID, rows[i].DocumentID = 0, document.ID
-		}
-
-		return errors.WithStack(db.Omit("Document").CreateInBatches(&rows, factsBatchSize).Error)
+		return insertFacts(db, document.ID, rows)
 	}, sqlite3.LOCKED, sqlite3.BUSY)
 
 	return errors.WithStack(err)
+}
+
+// SaveDocument implements ontology.Store.
+func (s *Store) SaveDocument(ctx context.Context, doc model.Document, facts []ontology.Fact) error {
+	source := doc.Source()
+	if source == nil {
+		return errors.WithStack(ErrMissingSource)
+	}
+	if err := s.CheckFacts(); err != nil {
+		return err
+	}
+
+	rows, err := factRows(source, facts)
+	if err != nil {
+		return err
+	}
+
+	err = s.withRetry(ctx, true, func(ctx context.Context, db *gorm.DB) error {
+		id, err := replaceDocument(db, doc)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		return insertFacts(db, id, rows)
+	}, sqlite3.LOCKED, sqlite3.BUSY)
+
+	return errors.WithStack(err)
+}
+
+func factRows(source *url.URL, facts []ontology.Fact) ([]DocumentFact, error) {
+	rows := make([]DocumentFact, len(facts))
+	for i, fact := range facts {
+		rows[i] = fromFact(fact)
+		// A fact that cannot be read back would fail every later query.
+		if _, err := rows[i].fact(source); err != nil {
+			return nil, errors.Wrapf(err, "could not store a fact of relation %q", fact.Relation)
+		}
+	}
+	return rows, nil
+}
+
+// insertFacts adds the facts of a document that has none.
+func insertFacts(db *gorm.DB, documentID string, rows []DocumentFact) error {
+	if len(rows) == 0 {
+		return nil
+	}
+
+	for i := range rows {
+		// Reset too: a retried transaction would insert the identifiers of the
+		// one rolled back.
+		rows[i].ID, rows[i].DocumentID = 0, documentID
+	}
+
+	return errors.WithStack(db.Omit("Document").CreateInBatches(&rows, factsBatchSize).Error)
 }
 
 // deleteFacts drops the facts of the given documents.

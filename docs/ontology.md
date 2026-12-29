@@ -157,8 +157,9 @@ codex, err := amoxtli.New(ctx,
 
 Les faits suivent ensuite leur document :
 
-- **à l'indexation**, ils sont extraits avant l'enregistrement du document. Si
-  l'extraction échoue (annuaire injoignable), l'indexation échoue et la version
+- **à l'indexation**, ils sont extraits avant l'enregistrement du document, puis
+  enregistrés avec lui dans la même transaction. Si l'extraction (annuaire
+  injoignable) ou l'enregistrement échoue, l'indexation échoue et la version
   précédente reste en place, avec ses faits ;
 - **à la suppression**, au remplacement ou au changement des métadonnées du
   document, ils sont supprimés ou relus ;
@@ -167,7 +168,9 @@ Les faits suivent ensuite leur document :
 
 Après un changement de l'ontologie, `Codex.RebuildFacts` relit les documents
 déjà enregistrés, sans relire les fichiers ni toucher à l'index. Son rapport
-liste les valeurs qui n'ont donné aucun fait. Tant qu'il n'a pas été appelé, les
+liste les valeurs qui n'ont donné aucun fait. Il ne dit rien d'une règle qui n'a
+trouvé ni la ligne de tableau ni la phrase cherchées : la plupart des documents
+n'en contiennent pas. Tant qu'il n'a pas été appelé, les
 anciens faits restent.
 
 Les faits sont stockés dans la table `document_facts` du store `ingest/gorm`

@@ -285,6 +285,37 @@ func TestFailedExtractionKeepsDocument(t *testing.T) {
 	}
 }
 
+// TestFailedSaveKeepsDocument checks that facts that cannot be written lose
+// neither the document nor the facts of its previous version.
+func TestFailedSaveKeepsDocument(t *testing.T) {
+	ctx := context.Background()
+	codex := newFactsCodex(t, newFactsSchema(t), factsRules)
+
+	if err := codex.index(t, "/boreal.md", borealSheet); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	if err := codex.store.DB().Exec(`CREATE TRIGGER refuse BEFORE INSERT ON document_facts BEGIN SELECT RAISE(ABORT, 'disk on fire'); END`).Error; err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if err := codex.index(t, "/boreal.md", strings.Replace(borealSheet, "Go", "Rust", 1)); err == nil || !strings.Contains(err.Error(), "disk on fire") {
+		t.Fatalf("expected the error of the store, got %v", err)
+	}
+
+	if got := codex.ask(t, amoxtli.FactOptions{}, `MATCH (p)-[:uses]->(s) RETURN s`); !slices.Equal(got, []string{"Go", "PostgreSQL"}) {
+		t.Errorf("expected the previous facts, got %q", got)
+	}
+
+	results, err := codex.Search(ctx, "PostgreSQL")
+	if err != nil || len(results) != 1 {
+		t.Fatalf("expected the previous document to be found, got %v, %v", results, err)
+	}
+	sections, err := codex.GetSectionsByIDs(ctx, results[0].Sections)
+	if err != nil || len(sections) != len(results[0].Sections) {
+		t.Errorf("expected the sections found to be readable, got %v, %v", sections, err)
+	}
+}
+
 // TestFactsRestriction checks that a document a user cannot read shows neither
 // in the rows, nor in the dates of the other facts, nor among the entities.
 func TestFactsRestriction(t *testing.T) {

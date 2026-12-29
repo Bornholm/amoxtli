@@ -663,85 +663,9 @@ func (s *Store) SaveDocuments(ctx context.Context, documents ...model.Document) 
 	}
 
 	err := s.withRetry(ctx, true, func(ctx context.Context, db *gorm.DB) error {
-		var createSection func(s *Section) error
-		createSection = func(s *Section) error {
-			err := db.
-				Clauses(clause.OnConflict{
-					Columns:   []clause.Column{{Name: "id"}},
-					UpdateAll: true,
-				}).
-				Omit("Sections", "Parent", "Document").Create(s).Error
-			if err != nil {
-				return errors.WithStack(err)
-			}
-
-			for _, ss := range s.Sections {
-				if err := createSection(ss); err != nil {
-					return errors.WithStack(err)
-				}
-
-				err := db.Model(&Section{}).
-					Where("id = ?", ss.ID).
-					Updates(map[string]any{
-						"parent_id":   s.ID,
-						"document_id": s.DocumentID,
-					}).
-					Error
-				if err != nil {
-					return errors.WithStack(err)
-				}
-			}
-
-			return nil
-		}
-
 		for _, doc := range documents {
-			source := doc.Source()
-			if source == nil {
-				return errors.WithStack(ErrMissingSource)
-			}
-
-			var existing Document
-			if err := db.First(&existing, "source = ?", source.String()).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			if _, err := replaceDocument(db, doc); err != nil {
 				return errors.WithStack(err)
-			}
-
-			if existing.ID != "" {
-				// Re-indexing replaces the document: its previous references
-				// must go with it, or the blob garbage collector would keep
-				// images the new content no longer mentions.
-				if err := deleteBlobReferences(db, existing.ID); err != nil {
-					return errors.WithStack(err)
-				}
-				if err := deleteFacts(db, existing.ID); err != nil {
-					return errors.WithStack(err)
-				}
-
-				if err := db.Delete(&existing).Error; err != nil {
-					return errors.WithStack(err)
-				}
-			}
-
-			document, err := fromDocument(doc)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-
-			if res := db.Omit("Sections").Create(document); res.Error != nil {
-				return errors.WithStack(res.Error)
-			}
-
-			// Same transaction as the document itself: the derived index can
-			// never survive a write that was rolled back, nor miss one that
-			// committed.
-			if err := saveBlobReferences(db, document); err != nil {
-				return errors.WithStack(err)
-			}
-
-			for _, s := range document.Sections {
-				if err := createSection(s); err != nil {
-					return errors.WithStack(err)
-				}
 			}
 		}
 
@@ -752,6 +676,92 @@ func (s *Store) SaveDocuments(ctx context.Context, documents ...model.Document) 
 	}
 
 	return nil
+}
+
+// replaceDocument replaces the document with the same source, within the
+// transaction of the caller, and returns its identifier.
+func replaceDocument(db *gorm.DB, doc model.Document) (string, error) {
+	var createSection func(s *Section) error
+	createSection = func(s *Section) error {
+		err := db.
+			Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "id"}},
+				UpdateAll: true,
+			}).
+			Omit("Sections", "Parent", "Document").Create(s).Error
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		for _, ss := range s.Sections {
+			if err := createSection(ss); err != nil {
+				return errors.WithStack(err)
+			}
+
+			err := db.Model(&Section{}).
+				Where("id = ?", ss.ID).
+				Updates(map[string]any{
+					"parent_id":   s.ID,
+					"document_id": s.DocumentID,
+				}).
+				Error
+			if err != nil {
+				return errors.WithStack(err)
+			}
+		}
+
+		return nil
+	}
+
+	source := doc.Source()
+	if source == nil {
+		return "", errors.WithStack(ErrMissingSource)
+	}
+
+	var existing Document
+	if err := db.First(&existing, "source = ?", source.String()).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", errors.WithStack(err)
+	}
+
+	if existing.ID != "" {
+		// Re-indexing replaces the document: its previous references
+		// must go with it, or the blob garbage collector would keep
+		// images the new content no longer mentions.
+		if err := deleteBlobReferences(db, existing.ID); err != nil {
+			return "", errors.WithStack(err)
+		}
+		if err := deleteFacts(db, existing.ID); err != nil {
+			return "", errors.WithStack(err)
+		}
+
+		if err := db.Delete(&existing).Error; err != nil {
+			return "", errors.WithStack(err)
+		}
+	}
+
+	document, err := fromDocument(doc)
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	if res := db.Omit("Sections").Create(document); res.Error != nil {
+		return "", errors.WithStack(res.Error)
+	}
+
+	// Same transaction as the document itself: the derived index can
+	// never survive a write that was rolled back, nor miss one that
+	// committed.
+	if err := saveBlobReferences(db, document); err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	for _, s := range document.Sections {
+		if err := createSection(s); err != nil {
+			return "", errors.WithStack(err)
+		}
+	}
+
+	return document.ID, nil
 }
 
 // QueryDocumentsByCollectionID implements ingest.Store.

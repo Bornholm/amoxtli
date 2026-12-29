@@ -20,6 +20,9 @@ type Store interface {
 	// SaveFacts replaces the facts of the document with the given source, which
 	// must be stored. Deleting or replacing the document deletes its facts.
 	SaveFacts(ctx context.Context, source *url.URL, facts []Fact) error
+	// SaveDocument saves a document, replacing the one with the same source, and
+	// its facts. On an error, neither is changed.
+	SaveDocument(ctx context.Context, doc model.Document, facts []Fact) error
 }
 
 // Selection restricts facts. An empty field restricts nothing.
