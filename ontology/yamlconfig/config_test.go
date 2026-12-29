@@ -131,6 +131,8 @@ func TestParseErrors(t *testing.T) {
 		want    string
 	}{
 		{change("subtype_of", "subtypeof"), nil, "subtypeof"},
+		{"extends: books\n" + complete, ontology.ErrInvalidSchema, `unknown model "books"`},
+		{"extends: documents\ntypes: [{name: Topic}]\n", ontology.ErrInvalidSchema, "declared twice"},
 		{change("kind: number", "kind: entity"), ontology.ErrInvalidSchema, "among the relations"},
 		{change("to: Software", "to: Planet"), ontology.ErrInvalidSchema, "Planet"},
 		{change("{metadata: date}", "{metadata: date, heading: 1}"), extract.ErrInvalidRule, `rule 1 "sheets": observed_at: expected one of`},

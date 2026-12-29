@@ -9,6 +9,7 @@ import (
 
 	"github.com/bornholm/amoxtli/index/filterexpr"
 	"github.com/bornholm/amoxtli/ontology"
+	"github.com/bornholm/amoxtli/ontology/documents"
 	"github.com/bornholm/amoxtli/ontology/extract"
 	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
@@ -20,7 +21,11 @@ type Config struct {
 	Rules  extract.Rules
 }
 
+// documentsModel names the model of ontology/documents in extends.
+const documentsModel = "documents"
+
 type document struct {
+	Extends    string            `yaml:"extends"`
 	Types      []typeConfig      `yaml:"types"`
 	Relations  []relationConfig  `yaml:"relations"`
 	Attributes []attributeConfig `yaml:"attributes"`
@@ -95,6 +100,8 @@ type selectorConfig struct {
 	ListUnder  []string          `yaml:"list_under"`
 	Field      string            `yaml:"field"`
 	SourcePath string            `yaml:"source_path"`
+	Source     bool              `yaml:"source"`
+	Links      bool              `yaml:"links"`
 	Const      []string          `yaml:"const"`
 	First      []*selectorConfig `yaml:"first"`
 
@@ -123,6 +130,9 @@ func Parse(r io.Reader) (*Config, error) {
 	}
 
 	config := &Config{Schema: schema}
+	if doc.Extends != "" {
+		config.Rules = append(config.Rules, documents.Rules()...)
+	}
 
 	for i, rule := range doc.Rules {
 		built, err := rule.build()
@@ -141,6 +151,14 @@ func Parse(r io.Reader) (*Config, error) {
 
 func (d document) schema() (*ontology.Schema, error) {
 	var declarations []ontology.Declaration
+
+	switch d.Extends {
+	case "":
+	case documentsModel:
+		declarations = append(declarations, documents.Declarations()...)
+	default:
+		return nil, errors.Wrapf(ontology.ErrInvalidSchema, "extends: unknown model %q (known: %s)", d.Extends, documentsModel)
+	}
 
 	for _, t := range d.Types {
 		var options []ontology.TypeOption
@@ -196,7 +214,11 @@ func (c ruleConfig) build() (extract.Rule, error) {
 		}
 		matchers = append(matchers, extract.Where(conditions...))
 	}
-	if len(matchers) > 0 {
+	switch len(matchers) {
+	case 0:
+	case 1:
+		rule.Match = matchers[0]
+	default:
 		rule.Match = extract.All(matchers...)
 	}
 
@@ -261,6 +283,12 @@ func (c *selectorConfig) build(key string) (extract.Selector, error) {
 	if c.SourcePath != "" {
 		selectors = append(selectors, extract.SourcePath(c.SourcePath))
 	}
+	if c.Source {
+		selectors = append(selectors, extract.Source())
+	}
+	if c.Links {
+		selectors = append(selectors, extract.Links())
+	}
 	if len(c.Const) > 0 {
 		selectors = append(selectors, extract.Const(c.Const...))
 	}
@@ -277,7 +305,7 @@ func (c *selectorConfig) build(key string) (extract.Selector, error) {
 	}
 
 	if len(selectors) != 1 {
-		return nil, errors.Wrapf(extract.ErrInvalidRule, "%s: expected one of metadata, heading, list_under, field, source_path, const or first, got %d", key, len(selectors))
+		return nil, errors.Wrapf(extract.ErrInvalidRule, "%s: expected one of metadata, heading, list_under, field, source_path, source, links, const or first, got %d", key, len(selectors))
 	}
 
 	if len(c.Split) > 0 {
