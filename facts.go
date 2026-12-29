@@ -9,6 +9,7 @@ import (
 
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/ingest"
+	"github.com/bornholm/amoxtli/internal/stopwords"
 	"github.com/bornholm/amoxtli/model"
 	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/ontology/query"
@@ -196,6 +197,24 @@ func (c *Codex) SuggestOntology(ctx context.Context, scope FactOptions, opts sug
 	}
 
 	return survey.Draft(opts), nil
+}
+
+// searchFacts returns the facts to give along with the results of a search.
+func (c *Codex) searchFacts(ctx context.Context, text string, opts *SearchOptions) ([]ontology.EntityFacts, error) {
+	if !opts.Facts || opts.Cursor != "" {
+		return nil, nil
+	}
+
+	reader, err := c.factReader(FactOptions{Collections: opts.Collections, Filter: opts.Filter})
+	if err != nil {
+		return nil, err
+	}
+
+	facts, err := ontology.About(ctx, c.facts.Schema, reader, text, ontology.AboutOptions{
+		Limit: opts.FactsLimit, IsCommon: stopwords.Contains,
+	})
+
+	return facts, errors.WithStack(err)
 }
 
 func (c *Codex) factReader(opts FactOptions) (ontology.Reader, error) {

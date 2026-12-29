@@ -409,3 +409,91 @@ func TestOntologyConfiguration(t *testing.T) {
 		_ = store.Close()
 	}
 }
+
+// TestSearchFacts checks that the facts come along with the results, from the
+// documents the search may read, and change nothing to the results.
+func TestSearchFacts(t *testing.T) {
+	ctx := context.Background()
+	codex := newFactsCodex(t, newFactsSchema(t), factsRules)
+
+	indexSheet := func(path, access, name, tool string) {
+		t.Helper()
+		content := "# " + name + "\n\nIt is a project.\n\n## Tools\n\n- " + tool + "\n- IT\n"
+		if err := codex.index(t, path, content, amoxtli.WithIndexFileMetadata(map[string]any{"_acl": []string{access}})); err != nil {
+			t.Fatalf("%+v", err)
+		}
+	}
+	indexSheet("/boreal.md", "everyone", "Boreal", "PostgreSQL")
+	indexSheet("/austral.md", "board", "Austral", "PostgreSQL")
+
+	const question = "Which project uses postgresql, and is it a big one?"
+
+	subjects := func(about []ontology.EntityFacts) []string {
+		names := []string{}
+		for _, e := range about {
+			for _, fact := range e.Facts {
+				names = append(names, e.Entity.ID+": "+fact.Subject.String())
+			}
+		}
+		return names
+	}
+	search := func(funcs ...amoxtli.SearchOption) *amoxtli.SearchPage {
+		t.Helper()
+		page, err := codex.SearchPage(ctx, question, funcs...)
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		return page
+	}
+
+	without, with := search(), search(amoxtli.WithSearchFacts(0))
+	if without.Facts != nil {
+		t.Errorf("unexpected facts: %+v", without.Facts)
+	}
+	if !reflect.DeepEqual(without.Results, with.Results) || len(with.Results) == 0 {
+		t.Errorf("expected the same results, got %+v and %+v", without.Results, with.Results)
+	}
+	all := []string{"postgresql: Austral", "postgresql: Boreal"}
+	if got := subjects(with.Facts); !slices.Equal(got, all) {
+		t.Errorf("expected %q, got %q", all, got)
+	}
+
+	limited := search(amoxtli.WithSearchFacts(1)).Facts
+	if len(limited) != 1 || len(limited[0].Facts) != 1 || limited[0].Total != 2 {
+		t.Errorf("unexpected facts with a limit: %+v", limited)
+	}
+
+	// Neither the filter nor the collections of the search leak a document.
+	allowed := amoxtli.WithSearchFilter(index.Any("_acl", "everyone"))
+	if got := subjects(search(amoxtli.WithSearchFacts(0), allowed).Facts); !slices.Equal(got, all[1:]) {
+		t.Errorf("expected %q with a filter, got %q", all[1:], got)
+	}
+	other, err := codex.CreateCollection(ctx, "other")
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if got := subjects(search(amoxtli.WithSearchFacts(0), amoxtli.WithSearchCollections(other)).Facts); len(got) > 0 {
+		t.Errorf("unexpected facts from another collection: %q", got)
+	}
+
+	result, err := codex.SearchIterative(ctx, question, amoxtli.WithSearchFacts(0), allowed)
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	if got := subjects(result.Facts); !slices.Equal(got, all[1:]) {
+		t.Errorf("expected %q from the iterative search, got %q", all[1:], got)
+	}
+
+	// Only the first page has them.
+	first := search(amoxtli.WithSearchFacts(0), amoxtli.WithSearchMaxResults(1))
+	if first.NextCursor == "" || len(first.Facts) == 0 {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+	if next := search(amoxtli.WithSearchFacts(0), amoxtli.WithSearchMaxResults(1), amoxtli.WithSearchCursor(first.NextCursor)); next.Facts != nil {
+		t.Errorf("unexpected facts on the next page: %+v", next.Facts)
+	}
+
+	if _, err := newFactsCodex(t, nil).SearchPage(ctx, question, amoxtli.WithSearchFacts(0)); !errors.Is(err, amoxtli.ErrNoOntology) {
+		t.Errorf("expected ErrNoOntology, got %v", err)
+	}
+}

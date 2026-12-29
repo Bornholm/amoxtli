@@ -1,6 +1,8 @@
 package query
 
 import (
+	"time"
+
 	"github.com/bornholm/amoxtli/ontology"
 )
 
@@ -42,25 +44,13 @@ func Render(result *Result, maxEvidence int) *Rendered {
 	rendered := &Rendered{Columns: result.Columns, Rows: make([]RenderedRow, len(result.Rows)), Total: result.Total}
 
 	for i, r := range result.Rows {
-		out := RenderedRow{Values: make([]any, len(r.Values)), Certainty: r.Certainty.String(), Evidence: []RenderedEvidence{}}
+		out := RenderedRow{Values: make([]any, len(r.Values)), Certainty: r.Certainty.String()}
 
 		for j, value := range r.Values {
 			out.Values[j] = renderValue(value)
 		}
 
-		seen := map[RenderedEvidence]bool{}
-		for _, e := range r.Evidence {
-			evidence := RenderedEvidence{Source: e.Source.String(), Section: string(e.Section)}
-			if seen[evidence] {
-				continue
-			}
-			seen[evidence] = true
-			if maxEvidence > 0 && len(out.Evidence) == maxEvidence {
-				out.OmittedEvidence++
-				continue
-			}
-			out.Evidence = append(out.Evidence, evidence)
-		}
+		out.Evidence, out.OmittedEvidence = renderEvidence(r.Evidence, maxEvidence)
 
 		rendered.Rows[i] = out
 	}
@@ -73,7 +63,7 @@ func renderValue(value ontology.Value) any {
 	case nil:
 		return nil
 	case ontology.EntityRef:
-		return RenderedEntity{Type: value.Type, ID: value.ID, Label: value.String()}
+		return renderEntity(value)
 	case ontology.Number:
 		return float64(value)
 	case ontology.Bool:
@@ -81,4 +71,91 @@ func renderValue(value ontology.Value) any {
 	default:
 		return value.String()
 	}
+}
+
+func renderEvidence(evidences []ontology.Evidence, limit int) (rendered []RenderedEvidence, omitted int) {
+	rendered = []RenderedEvidence{}
+	seen := map[RenderedEvidence]bool{}
+	for _, e := range evidences {
+		evidence := RenderedEvidence{Source: e.Source.String(), Section: string(e.Section)}
+		if seen[evidence] {
+			continue
+		}
+		seen[evidence] = true
+		if limit > 0 && len(rendered) == limit {
+			omitted++
+			continue
+		}
+		rendered = append(rendered, evidence)
+	}
+	return rendered, omitted
+}
+
+// RenderedAbout is an entity named by a text, with its facts, to be serialized
+// in JSON.
+type RenderedAbout struct {
+	Entity RenderedEntity `json:"entity"`
+	// Mention is how the text names the entity.
+	Mention string         `json:"mention"`
+	Facts   []RenderedFact `json:"facts"`
+	// Total is the number of facts without the limit.
+	Total int `json:"total"`
+}
+
+// RenderedFact is a fact to be serialized in JSON. Dates are empty when unknown.
+type RenderedFact struct {
+	Subject  RenderedEntity `json:"subject"`
+	Relation string         `json:"relation"`
+	// Object is rendered like the values of a RenderedRow.
+	Object any `json:"object"`
+	// From, To and Ongoing are what the documents state.
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Ongoing bool   `json:"ongoing,omitempty"`
+	// EndedBy is the day by which the fact had ended according to the other
+	// facts, when no document states its end.
+	EndedBy string `json:"ended_by,omitempty"`
+	// Observed is the date of the most recent document stating the fact.
+	Observed        string             `json:"observed,omitempty"`
+	Evidence        []RenderedEvidence `json:"evidence"`
+	OmittedEvidence int                `json:"omitted_evidence,omitempty"`
+}
+
+// RenderAbout prepares the facts of ontology.About for JSON, with at most
+// maxEvidence passages for each of them, or all of them when it is 0.
+func RenderAbout(about []ontology.EntityFacts, maxEvidence int) []RenderedAbout {
+	rendered := make([]RenderedAbout, len(about))
+
+	for i, e := range about {
+		rendered[i] = RenderedAbout{
+			Entity:  renderEntity(e.Entity),
+			Mention: e.Mention,
+			Facts:   make([]RenderedFact, len(e.Facts)),
+			Total:   e.Total,
+		}
+
+		for j, fact := range e.Facts {
+			out := RenderedFact{
+				Subject:  renderEntity(fact.Subject),
+				Relation: fact.Relation,
+				Object:   renderValue(fact.Object),
+				From:     fact.Valid.From.String(),
+				To:       fact.Valid.To.String(),
+				Ongoing:  fact.Valid.Ongoing,
+				Observed: fact.ObservedAt.String(),
+			}
+			// An unknown end is billions of years away.
+			if _, end := fact.When.End(); out.To == "" && end.Year() < 10_000 {
+				out.EndedBy = end.Format(time.DateOnly)
+			}
+			out.Evidence, out.OmittedEvidence = renderEvidence(fact.Evidences, maxEvidence)
+			rendered[i].Facts[j] = out
+		}
+	}
+
+	return rendered
+}
+
+func renderEntity(ref ontology.EntityRef) RenderedEntity {
+	return RenderedEntity{Type: ref.Type, ID: ref.ID, Label: ref.String()}
 }

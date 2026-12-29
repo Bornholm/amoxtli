@@ -282,10 +282,46 @@ Chaque ligne du résultat porte :
 
 `Codex.Entities` liste les entités connues, pour trouver le nom à écrire.
 
+### Avec une recherche
+
+`WithSearchFacts` joint aux résultats d'une recherche les faits sur les entités
+que la question nomme :
+
+```go
+page, err := codex.SearchPage(ctx, "Quels projets d'Acme utilisent PostgreSQL ?",
+    amoxtli.WithSearchFacts(10)) // au plus 10 faits par entité, 0 pour tous
+
+for _, about := range page.Facts {
+    fmt.Println(about.Entity, about.Total)
+}
+```
+
+Les résultats et leur ordre ne changent pas. Les faits qui mènent à plusieurs
+entités de la question viennent en premier : ici, les projets d'Acme qui
+utilisent PostgreSQL. Viennent ensuite les plus récents. `SearchIterative` accepte
+la même option ; `Search`, qui ne renvoie que des résultats, l'ignore. Une page
+suivante (`WithSearchCursor`) ne les répète pas.
+
+La reconnaissance n'utilise pas de LLM (`ontology.About`) :
+
+- un nom ou un alias est reconnu sans tenir compte de la casse, des accents ni de
+  la ponctuation, et le nom le plus long l'emporte ;
+- un pluriel, une faute de frappe ou un synonyme non déclaré ne l'est pas ;
+- un nom fait de mots courants (« IT », « OR ») doit être écrit exactement comme
+  l'entité, majuscules comprises. Un nombre seul ne désigne rien ;
+- les résolveurs sont interrogés pour chaque groupe de mots de la question : un
+  résolveur distant devrait garder ses réponses en mémoire. Son échec fait
+  échouer la recherche ;
+- seuls les 100 premiers mots de la question sont lus.
+
+La question elle-même n'est pas comprise : « qui n'utilise pas PostgreSQL ? »
+donne les faits sur PostgreSQL. Pour une réponse exacte et complète, écrivez une
+requête.
+
 ### Droits d'accès
 
 `FactOptions.Filter` et `FactOptions.Collections` restreignent les documents lus.
-Ils s'appliquent avant tout calcul : un document interdit n'apparaît ni dans les
+`WithSearchFacts` reprend ceux de la recherche. Ils s'appliquent avant tout calcul : un document interdit n'apparaît ni dans les
 lignes, ni à travers la date de fin qu'il donnerait à un autre fait. Comme pour
 la recherche, c'est à l'application de fournir le filtre de l'utilisateur.
 

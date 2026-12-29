@@ -19,6 +19,7 @@ import (
 	"github.com/bornholm/amoxtli/llmx"
 	"github.com/bornholm/amoxtli/markdown/imagetext"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/retrieval"
 	"github.com/bornholm/amoxtli/task"
 	taskGorm "github.com/bornholm/amoxtli/task/gorm"
@@ -425,6 +426,9 @@ type SearchPage struct {
 	// failed under fail-open). It is the same verdict CheckGrounding would
 	// return, exposed here so callers need not re-run the evaluation.
 	Grounding *retrieval.GroundingResult
+	// Facts are those about the entities named by the query, in its order, when
+	// asked for with WithSearchFacts.
+	Facts []ontology.EntityFacts
 }
 
 // Search performs a semantic search across the indexed documents. It returns a
@@ -447,7 +451,24 @@ func (c *Codex) Search(ctx context.Context, query string, funcs ...SearchOption)
 // Search it always over-fetches a bounded candidate window so that a next
 // cursor can be produced from the first page.
 func (c *Codex) SearchPage(ctx context.Context, query string, funcs ...SearchOption) (*SearchPage, error) {
-	return c.searchPage(ctx, query, searchCandidatePool, funcs...)
+	opts := &SearchOptions{}
+	for _, fn := range funcs {
+		fn(opts)
+	}
+
+	// Before the search, which costs more, for a mistake to show at once.
+	facts, err := c.searchFacts(ctx, query, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	page, err := c.searchPage(ctx, query, searchCandidatePool, funcs...)
+	if err != nil {
+		return nil, err
+	}
+	page.Facts = facts
+
+	return page, nil
 }
 
 func (c *Codex) searchPage(ctx context.Context, query string, candidatePool int, funcs ...SearchOption) (page *SearchPage, err error) {
@@ -570,6 +591,11 @@ func (c *Codex) SearchIterative(ctx context.Context, query string, funcs ...Sear
 		fn(opts)
 	}
 
+	facts, err := c.searchFacts(ctx, query, opts)
+	if err != nil {
+		return nil, err
+	}
+
 	// The orchestrator's search function only takes collections: the filter
 	// reaches it through the context.
 	ctx = withIterativeFilter(opts.stageContext(ctx), opts.Filter)
@@ -578,6 +604,7 @@ func (c *Codex) SearchIterative(ctx context.Context, query string, funcs ...Sear
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+	result.Facts = facts
 
 	return result, nil
 }
