@@ -95,8 +95,9 @@ func Parse(data []byte, funcs ...OptionFunc) (*Document, error) {
 	document.sections = []*Section{current}
 
 	metadata := meta.Get(context)
-	if rawSource, exists := metadata["source"]; exists {
-		source, err := url.Parse(rawSource.(string))
+	// Not always a text: an empty key, or the sources of an article.
+	if rawSource, ok := metadata["source"].(string); ok {
+		source, err := url.Parse(rawSource)
 		if err != nil {
 			return nil, errors.Wrapf(err, "could not parse metadata source url '%v'", rawSource)
 		}

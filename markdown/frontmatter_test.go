@@ -93,3 +93,33 @@ func TestParseWithoutFrontmatterHasNoMetadata(t *testing.T) {
 		t.Errorf("metadata: expected none, got %#v", metadata)
 	}
 }
+
+func TestParseSourceNotText(t *testing.T) {
+	for _, source := range []string{"", "42", "true", "[a, b]", "{a: b}"} {
+		doc, err := Parse([]byte("---\nsource: " + source + "\ntitle: Kept\n---\n\n# Title\n"))
+		if err != nil {
+			t.Errorf("source %q: unexpected error: %+v", source, err)
+			continue
+		}
+		if doc.Source() != nil {
+			t.Errorf("source %q: expected no source, got %v", source, doc.Source())
+		}
+		if title := model.Metadata(doc)["title"]; title != "Kept" {
+			t.Errorf("source %q: unexpected title %v", source, title)
+		}
+	}
+}
+
+// TestParseIgnoresReservedKeys checks that a document cannot grant access to
+// itself, however it writes it.
+func TestParseIgnoresReservedKeys(t *testing.T) {
+	for _, value := range []string{"everyone", "[everyone]", "{read: everyone}"} {
+		doc, err := Parse([]byte("---\n_acl: " + value + "\n---\n\n# Title\n"))
+		if err != nil {
+			t.Fatalf("unexpected error: %+v", err)
+		}
+		if metadata := model.Metadata(doc); len(metadata) != 0 {
+			t.Errorf("_acl: %s: expected no metadata, got %v", value, metadata)
+		}
+	}
+}

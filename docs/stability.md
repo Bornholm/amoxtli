@@ -75,7 +75,11 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   ignore en revanche les clés réservées, préfixées par `_` : le contenu d'un
   document ne doit pas pouvoir fixer ses propres droits d'accès. Une application
   qui comptait sur une clé réservée du frontmatter doit la fournir à
-  l'ingestion. Les documents déjà indexés changent à leur réindexation.
+  l'ingestion. Jusqu'ici, une clé réservée à valeur simple (`_acl: x`) était
+  acceptée : un document déjà indexé peut donc en porter une. Elle ne disparaît
+  que lorsque son fichier est de nouveau analysé. `reindex` ne relit pas les
+  fichiers et `add` ignore ceux qui n'ont pas changé : supprimez ces documents,
+  puis indexez-les de nouveau.
 - **Branches des sections markdown.** Jusqu'ici, `markdown.Parse` pouvait
   remplacer le dernier identifiant de la branche d'une section par celui d'une
   section sœur. Seuls les documents dont le premier titre n'ouvre pas le
