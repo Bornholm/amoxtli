@@ -309,9 +309,10 @@ La reconnaissance n'utilise pas de LLM (`ontology.About`) :
 - un pluriel, une faute de frappe ou un synonyme non déclaré ne l'est pas ;
 - un nom fait de mots courants (« IT », « OR ») doit être écrit exactement comme
   l'entité, majuscules comprises. Un nombre seul ne désigne rien ;
-- les résolveurs sont interrogés pour chaque groupe de mots de la question : un
-  résolveur distant devrait garder ses réponses en mémoire. Son échec fait
-  échouer la recherche ;
+- les résolveurs sont interrogés pour chaque groupe de mots de la question, sauf
+  ceux qui ne sont faits que de mots courants en minuscules : un résolveur
+  distant devrait garder ses réponses en mémoire. Son échec fait échouer la
+  recherche ;
 - seuls les 100 premiers mots de la question sont lus.
 
 La question elle-même n'est pas comprise : « qui n'utilise pas PostgreSQL ? »

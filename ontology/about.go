@@ -205,7 +205,8 @@ type mention struct {
 	resolved []EntityRef
 }
 
-// mentions returns the groups of words of a text, the longest first.
+// mentions returns the groups of words of a text that may name an entity, the
+// longest first.
 func (s *Schema) mentions(ctx context.Context, text string, isCommon func(word string) bool) ([]mention, error) {
 	type word struct {
 		start, end int
@@ -251,6 +252,10 @@ func (s *Schema) mentions(ctx context.Context, text string, isCommon func(word s
 			if m.slug = Slug(m.text); m.slug == "" {
 				continue
 			}
+			// Most words of a question: no need to ask the resolvers for them.
+			if m.common && strings.ToLower(m.text) == m.text {
+				continue
+			}
 
 			for _, name := range s.typeNames {
 				resolver := s.types[name].resolver
@@ -260,17 +265,13 @@ func (s *Schema) mentions(ctx context.Context, text string, isCommon func(word s
 				if err := ctx.Err(); err != nil {
 					return nil, errors.WithStack(err)
 				}
-				ref, found, err := resolver.Resolve(ctx, m.text)
+				ref, found, err := s.ask(ctx, typedResolver{resolver, name}, m.text)
 				if err != nil {
-					return nil, errors.Wrapf(err, "could not resolve %s %q", name, m.text)
+					return nil, err
 				}
-				if !found || ref.ID == "" {
-					continue
+				if found {
+					m.resolved = append(m.resolved, ref)
 				}
-				if ref.Type == "" {
-					ref.Type = name
-				}
-				m.resolved = append(m.resolved, ref)
 			}
 
 			mentions = append(mentions, m)
@@ -282,7 +283,7 @@ func (s *Schema) mentions(ctx context.Context, text string, isCommon func(word s
 
 // names reports whether the mention designates an entity.
 func (m mention) names(ref EntityRef) bool {
-	if m.common && (ref.Label != m.text || strings.ToLower(m.text) == m.text) {
+	if m.common && ref.Label != m.text {
 		return false
 	}
 	return slices.ContainsFunc(m.resolved, ref.Is) || Slug(ref.Label) == m.slug

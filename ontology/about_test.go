@@ -159,6 +159,45 @@ func TestAbout(t *testing.T) {
 	}
 }
 
+// TestAboutResolverCalls checks that the resolvers are not asked for the words
+// that cannot name anything, and that their answers are checked.
+func TestAboutResolverCalls(t *testing.T) {
+	about := func(answer ontology.EntityRef) (asked []string, err error) {
+		schema, err := ontology.NewSchema(ontology.Type("Team"), ontology.Type("Person", ontology.WithResolver(ontology.ResolverFunc(
+			func(_ context.Context, mention string) (ontology.EntityRef, bool, error) {
+				asked = append(asked, mention)
+				return answer, true, nil
+			},
+		))))
+		if err != nil {
+			t.Fatalf("%+v", err)
+		}
+		_, err = ontology.About(context.Background(), schema, memoryReader{}, "Who is it, in 2024 IT", ontology.AboutOptions{
+			IsCommon: func(word string) bool { return slices.Contains([]string{"who", "is", "it", "in"}, word) },
+		})
+		return asked, err
+	}
+
+	asked, err := about(ontology.EntityRef{ID: "ada"})
+	if err != nil {
+		t.Fatalf("%+v", err)
+	}
+	for _, mention := range asked {
+		if strings.ToLower(mention) == mention {
+			t.Errorf("a resolver was asked for %q", mention)
+		}
+	}
+	if !slices.Contains(asked, "IT") || !slices.Contains(asked, "Who is") {
+		t.Errorf("a name was not asked for: %q", asked)
+	}
+
+	for _, invalid := range []ontology.EntityRef{{}, {Type: "Team", ID: "core"}} {
+		if _, err := about(invalid); err == nil {
+			t.Errorf("expected the answer %+v to be refused", invalid)
+		}
+	}
+}
+
 func TestAboutResolverFailure(t *testing.T) {
 	failure := errors.New("directory unreachable")
 	schema, err := ontology.NewSchema(ontology.Type("Person", ontology.WithResolver(ontology.ResolverFunc(
