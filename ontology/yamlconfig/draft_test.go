@@ -136,6 +136,7 @@ func FuzzDraft(f *testing.F) {
 	f.Add("a*[b", "123 yes", "| x: | no |", "# \"q\" \\ \u2028 {a: b}, it's")
 	f.Add("Entry", "Entry", "type", "null")
 	f.Add("été", "id", "C++", "~")
+	f.Add("document", "title", "title", "author")
 
 	f.Fuzz(func(t *testing.T, folder, key, title, value string) {
 		for _, text := range []string{folder, key, title, value} {
@@ -148,10 +149,29 @@ func FuzzDraft(f *testing.F) {
 		for i := range 4 {
 			row := fmt.Sprintf("| %s%d | %s |\n", value, i, value)
 			contents[fmt.Sprintf("/c/%s/%d.md", folder, i)] = fmt.Sprintf("---\n%q: [%q, v%d]\n%q: %d\n---\n\n## %s\n\n- %s\n- %d\n\n| %s | %s |\n|---|---|\n%s%s",
-				key, value, i, title, i, title, value, i, key, title, row, row)
+				key, value, i, "n "+title, i, title, value, i, key, title, row, row)
 			contents[fmt.Sprintf("/c/other/%d.md", i)] = fmt.Sprintf("---\n%q: [%q, v%d]\n---\n", key, value, i)
 		}
 
 		checkDraft(t, survey(t, contents).Draft(suggest.Options{}))
 	})
+}
+
+// TestDraftExtended checks that the names the model of the documents declares
+// too are told, and that nothing else prevents from adding it.
+func TestDraftExtended(t *testing.T) {
+	contents := map[string]string{}
+	for i := range 4 {
+		contents[fmt.Sprintf("/c/%d.md", i)] = fmt.Sprintf("---\ntitle: T%d\nAuthor: A%d\nclient: C%d\n---\n", i, i%2, i%2)
+	}
+	text, _ := checkDraft(t, survey(t, contents).Draft(suggest.Options{}))
+	if !strings.Contains(text, "declares author too") {
+		t.Errorf("the conflict is not told:\n%s", text)
+	}
+
+	extended := strings.ReplaceAll(strings.Replace(text, "# extends", "extends", 1), "name: author", "name: writer")
+	extended = strings.ReplaceAll(extended, "relation: author", "relation: writer")
+	if _, err := yamlconfig.Parse(strings.NewReader(extended)); err != nil {
+		t.Errorf("unexpected error: %+v\n%s", err, extended)
+	}
 }

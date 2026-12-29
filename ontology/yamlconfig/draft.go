@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/bornholm/amoxtli/ontology"
+	"github.com/bornholm/amoxtli/ontology/documents"
 	"github.com/bornholm/amoxtli/ontology/extract"
 	"github.com/bornholm/amoxtli/ontology/suggest"
 	"github.com/pkg/errors"
@@ -21,6 +23,9 @@ func WriteDraft(w io.Writer, draft *suggest.Draft) error {
 	d.comment("", "It only knows their structure: rename the types and relations after what they mean, remove those that are of no use, add aliases to the entities with several names.")
 	d.line("")
 	d.comment("", "Uncomment to add the title, authors, topics, date and links of every document.")
+	if names := documentNames(draft); len(names) > 0 {
+		d.comment("", fmt.Sprintf("That model declares %s too: rename it first in this file.", strings.Join(names, ", ")))
+	}
 	d.line("# extends: documents")
 
 	if len(draft.Types) > 0 {
@@ -199,4 +204,26 @@ func quote(text string) string {
 		return strconv.Quote(text)
 	}
 	return text
+}
+
+// documentNames returns the names of a draft that the model of the documents
+// also declares, which would refuse them.
+func documentNames(draft *suggest.Draft) []string {
+	schema, err := ontology.NewSchema(documents.Declarations()...)
+	if err != nil {
+		return nil
+	}
+
+	var names []string
+	for _, t := range draft.Types {
+		if schema.IsA(t.Name, t.Name) {
+			names = append(names, t.Name)
+		}
+	}
+	for _, r := range draft.Relations {
+		if _, exists := schema.Relation(r.Name); exists {
+			names = append(names, r.Name)
+		}
+	}
+	return names
 }

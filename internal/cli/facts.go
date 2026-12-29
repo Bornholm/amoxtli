@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -369,6 +370,12 @@ func newFactsSuggestCommand(opts *rootOptions) *cobra.Command {
 					return yamlconfig.WriteDraft(cmd.OutOrStdout(), draft)
 				}
 
+				// Written at once, for a failure to leave no partial file.
+				var content bytes.Buffer
+				if err := yamlconfig.WriteDraft(&content, draft); err != nil {
+					return err
+				}
+
 				// An ontology may have been edited by hand.
 				file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 				if errors.Is(err, os.ErrExist) {
@@ -377,12 +384,12 @@ func newFactsSuggestCommand(opts *rootOptions) *cobra.Command {
 				if err != nil {
 					return errors.WithStack(err)
 				}
-				defer file.Close()
-
-				if err := yamlconfig.WriteDraft(file, draft); err != nil {
-					return err
+				_, err = content.WriteTo(file)
+				if closeErr := file.Close(); err == nil {
+					err = closeErr
 				}
-				if err := file.Close(); err != nil {
+				if err != nil {
+					_ = os.Remove(output)
 					return errors.WithStack(err)
 				}
 

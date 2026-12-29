@@ -127,7 +127,7 @@ func WalkDocuments(ctx context.Context, store Store, collections []model.Collect
 			continue
 		}
 		if err != nil {
-			return errors.WithStack(err)
+			return errors.Wrapf(err, "document %q", source)
 		}
 
 		if err := fn(doc); err != nil {

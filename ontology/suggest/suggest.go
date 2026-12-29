@@ -206,7 +206,7 @@ func commonFolders(documents []surveyed) int {
 }
 
 // groups splits the documents of a folder when those of a subfolder have mostly
-// other metadata.
+// other metadata than the rest.
 func (b *builder) groups(documents []surveyed, depth int) []group {
 	var direct []surveyed
 	children := map[string][]surveyed{}
@@ -218,11 +218,16 @@ func (b *builder) groups(documents []surveyed, depth int) []group {
 		}
 	}
 
-	shared := b.commonKeys(documents)
 	split := false
-	for _, child := range children {
-		if len(child) >= b.options.MinDocuments && !alike(shared, b.commonKeys(child)) {
+	for name, child := range children {
+		// Compared with the others only: a large folder would look like any set
+		// it is part of.
+		others := slices.DeleteFunc(slices.Clone(documents), func(d surveyed) bool {
+			return len(d.folders) > depth && d.folders[depth] == name
+		})
+		if min(len(child), len(others)) >= b.options.MinDocuments && !alike(b.commonKeys(others), b.commonKeys(child)) {
 			split = true
+			break
 		}
 	}
 
@@ -275,13 +280,19 @@ func (b *builder) commonKeys(documents []surveyed) map[string]bool {
 func newGroup(documents []surveyed, depth int, recursive bool) group {
 	g := group{documents: documents}
 
-	if depth > 0 && len(documents) > 0 {
+	// Without a folder nor subfolders of their own, they are all the documents.
+	if len(documents) > 0 && (depth > 0 || !recursive) {
 		folders := documents[0].folders[:depth]
-		g.name = folders[depth-1]
 
 		// Two levels are enough to tell folders apart, and survive a move of the
 		// corpus.
 		var pattern []string
+		if depth > 0 {
+			g.name = folders[depth-1]
+		} else {
+			// A leading slash: those at the root only.
+			pattern = append(pattern, "")
+		}
 		for _, folder := range folders[max(0, depth-2):] {
 			pattern = append(pattern, escapeGlob(folder))
 		}
@@ -301,10 +312,10 @@ func newGroup(documents []surveyed, depth int, recursive bool) group {
 	return g
 }
 
-var globCharacters = regexp.MustCompile(`[*?\[\]\\]`)
+var globCharacters = regexp.MustCompile(`[*?\[\\]`)
 
 func escapeGlob(segment string) string {
-	return globCharacters.ReplaceAllString(segment, "?")
+	return globCharacters.ReplaceAllString(segment, `\$0`)
 }
 
 // relation gathers what the whole corpus says of a relation, for the documents

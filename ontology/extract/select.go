@@ -3,7 +3,6 @@ package extract
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -39,13 +38,14 @@ func (s MetadataSelector) Select(record *Record) ([]Match, error) {
 
 	value, exists := metadata[s.Key]
 	if !exists {
-		// Sorted, for two of them not to be chosen at random.
-		for _, key := range slices.Sorted(maps.Keys(metadata)) {
-			if strings.EqualFold(key, s.Key) {
-				value, exists = metadata[key], true
-				break
+		// The first in order, for two of them not to be chosen at random.
+		found := ""
+		for key := range metadata {
+			if strings.EqualFold(key, s.Key) && (!exists || key < found) {
+				found, exists = key, true
 			}
 		}
+		value = metadata[found]
 	}
 	if !exists {
 		return nil, nil
