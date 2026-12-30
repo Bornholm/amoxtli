@@ -65,11 +65,11 @@ func TestQuietLoggerInterruptedQuery(t *testing.T) {
 	}{
 		{"cancelled", func(ctx context.Context) (context.Context, context.CancelFunc) {
 			ctx, cancel := context.WithCancel(ctx)
-			time.AfterFunc(50*time.Millisecond, cancel)
+			time.AfterFunc(300*time.Millisecond, cancel)
 			return ctx, cancel
 		}, false},
 		{"deadline exceeded", func(ctx context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(ctx, 50*time.Millisecond)
+			return context.WithTimeout(ctx, 300*time.Millisecond)
 		}, true},
 	}
 
@@ -83,6 +83,12 @@ func TestQuietLoggerInterruptedQuery(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%+v", errors.WithStack(err))
 			}
+
+			conn, err := db.DB()
+			if err != nil {
+				t.Fatalf("%+v", errors.WithStack(err))
+			}
+			defer conn.Close()
 
 			ctx, cancel := tc.Stop(context.Background())
 			defer cancel()
