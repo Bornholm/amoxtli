@@ -3,7 +3,6 @@ package ingest
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 
 	"github.com/bornholm/amoxtli/index"
@@ -178,142 +177,64 @@ func (h *ReindexHandler) Handle(ctx context.Context, tsk task.Task, events chan 
 	// First, delete all existing index entries
 	events <- task.NewEvent(task.WithMessage("deleting existing index entries"))
 
+	var collections []model.CollectionID
+	if collectionID != "" {
+		collections = []model.CollectionID{collectionID}
+	}
+
+	const progressStep = 50
+
 	deletedCount := 0
 
-	allDocumentsProcessed := false
-	// The store's Page option is 0-based; starting at 1 would silently skip the
-	// first docLimit documents (a no-op reindex on small stores).
-	docPage := 0
-	docLimit := 50
-
-	for !allDocumentsProcessed {
-		select {
-		case <-ctx.Done():
-			return errors.WithStack(ctx.Err())
-		default:
+	err = WalkDocumentHeaders(ctx, h.store, collections, QueryDocumentsOptions{}, func(doc model.PersistedDocument) error {
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
 		}
 
-		var documents []model.PersistedDocument
-		var count int64
+		if err := h.index.DeleteBySource(ctx, doc.Source()); err != nil {
+			slog.ErrorContext(ctx, "could not delete index entries for document", slog.Any("error", errors.WithStack(err)))
+		}
+		deletedCount++
 
-		if collectionID != "" {
-			documents, count, err = h.store.QueryDocumentsByCollectionID(ctx, collectionID, QueryDocumentsOptions{
-				Limit: &docLimit,
-				Page:  &docPage,
-			})
-		} else {
-			documents, count, err = h.store.QueryDocuments(ctx, QueryDocumentsOptions{
-				Limit: &docLimit,
-				Page:  &docPage,
-			})
+		if deletedCount%progressStep == 0 {
+			progress := min(1, float32(deletedCount)/float32(totalDocuments))
+			events <- task.NewEvent(task.WithProgress(0.3*progress), task.WithMessage("deleting old index entries"))
 		}
 
-		if err != nil {
-			return errors.Wrap(err, "could not query documents")
-		}
-
-		if len(documents) == 0 || count == 0 {
-			break
-		}
-
-		events <- task.NewEvent(task.WithMessage(fmt.Sprintf("deleting documents (total: %d, batch: %d, batch size: %d)", count, docPage, docLimit)))
-
-		// Delete index entries for these documents
-		for _, doc := range documents {
-			select {
-			case <-ctx.Done():
-				return errors.WithStack(ctx.Err())
-			default:
-			}
-
-			source := doc.Source()
-			if source != nil {
-				if err := h.index.DeleteBySource(ctx, source); err != nil {
-					slog.ErrorContext(ctx, "could not delete index entries for document", slog.Any("error", errors.WithStack(err)))
-				}
-				deletedCount++
-			}
-		}
-
-		// Update progress
-		progress := float32((docPage+1)*docLimit) / float32(totalDocuments)
-		if progress > 1 {
-			progress = 1
-		}
-		events <- task.NewEvent(task.WithProgress(0.3*progress), task.WithMessage("deleting old index entries"))
-
-		if len(documents) < docLimit {
-			allDocumentsProcessed = true
-		}
-		docPage++
+		return nil
+	})
+	if err != nil {
+		return errors.Wrap(err, "could not delete the index entries of the documents")
 	}
 
 	slog.InfoContext(ctx, "deleted index entries", "count", deletedCount)
 
 	// Now re-index all documents
-	events <- task.NewEvent(task.WithMessage("reindexing documents"))
+	events <- task.NewEvent(task.WithProgress(0.3), task.WithMessage("reindexing documents"))
 
-	allDocumentsProcessed = false
-	docPage = 0
+	indexedCount := 0
 
-	for !allDocumentsProcessed {
-		select {
-		case <-ctx.Done():
-			return errors.WithStack(ctx.Err())
-		default:
+	err = WalkDocuments(ctx, h.store, collections, func(doc model.PersistedDocument) error {
+		// Re-index the document (documents already have their collections from the store)
+		if err := h.index.Index(ctx, doc); err != nil {
+			slog.ErrorContext(ctx, "could not index document", slog.Any("error", errors.WithStack(err)))
 		}
 
-		var documents []model.PersistedDocument
-		var count int64
-
-		if collectionID != "" {
-			documents, count, err = h.store.QueryDocumentsByCollectionID(ctx, collectionID, QueryDocumentsOptions{
-				Limit: &docLimit,
-				Page:  &docPage,
-			})
-		} else {
-			documents, count, err = h.store.QueryDocuments(ctx, QueryDocumentsOptions{
-				Limit: &docLimit,
-				Page:  &docPage,
-			})
-		}
-
-		if err != nil {
-			return errors.Wrap(err, "could not query documents")
-		}
-
-		if len(documents) == 0 || count == 0 {
-			break
-		}
-
-		for i, doc := range documents {
-			select {
-			case <-ctx.Done():
-				return errors.WithStack(ctx.Err())
-			default:
+		if h.facts != nil {
+			if _, err := h.facts.Refresh(ctx, doc); err != nil {
+				slog.ErrorContext(ctx, "could not refresh the facts of a document", slog.Any("error", errors.WithStack(err)))
 			}
-
-			// Re-index the document (documents already have their collections from the store)
-			if err := h.index.Index(ctx, doc); err != nil {
-				slog.ErrorContext(ctx, "could not index document", slog.Any("error", errors.WithStack(err)))
-			}
-
-			if h.facts != nil {
-				if _, err := h.facts.Refresh(ctx, doc); err != nil {
-					slog.ErrorContext(ctx, "could not refresh the facts of a document", slog.Any("error", errors.WithStack(err)))
-				}
-			}
-
-			// Update progress (30% to 100%)
-			docProgress := float32(docPage*docLimit+i+1) / float32(totalDocuments)
-			progress := 0.3 + (0.7 * docProgress)
-			events <- task.NewEvent(task.WithProgress(progress), task.WithMessage("reindexing"))
 		}
+		indexedCount++
 
-		if len(documents) < docLimit {
-			allDocumentsProcessed = true
-		}
-		docPage++
+		// Update progress (30% to 100%)
+		progress := min(1, float32(indexedCount)/float32(totalDocuments))
+		events <- task.NewEvent(task.WithProgress(0.3+0.7*progress), task.WithMessage("reindexing"))
+
+		return nil
+	})
+	if err != nil {
+		return errors.Wrap(err, "could not reindex the documents")
 	}
 
 	events <- task.NewEvent(task.WithProgress(1), task.WithMessage("reindexing finished"))

@@ -76,7 +76,7 @@ func (s *Store) ListDocumentDigests(ctx context.Context, sourcePrefix string, pa
 		if sourcePrefix != "" {
 			q = q.Where("source LIKE ?", sourcePrefix+"%")
 		}
-		return q.Offset(page * pageSize).Limit(pageSize).Scan(&rows).Error
+		return q.Order("source").Offset(page * pageSize).Limit(pageSize).Scan(&rows).Error
 	}, sqlite3.LOCKED, sqlite3.BUSY)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -613,7 +613,11 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 			return errors.WithStack(err)
 		}
 
-		query := db.Limit(limit).Offset(page * limit)
+		query := db.Order("source").Limit(limit).Offset(page * limit)
+
+		if opts.AfterSource != nil {
+			query = query.Where("source > ?", *opts.AfterSource)
+		}
 
 		if !opts.HeaderOnly {
 			query = query.Preload(clause.Associations)
@@ -811,7 +815,18 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 			sortDir = "ASC"
 		}
 
-		query = query.Limit(limit).Offset(page * limit).Order(sortColumn + " " + sortDir)
+		order := sortColumn + " " + sortDir
+		if sortColumn != "source" {
+			// Documents saved together may share their date.
+			order += ", source"
+		}
+
+		if opts.AfterSource != nil {
+			query = query.Where("source > ?", *opts.AfterSource)
+			order = "source"
+		}
+
+		query = query.Limit(limit).Offset(page * limit).Order(order)
 
 		if !opts.HeaderOnly {
 			query = query.Preload(clause.Associations)

@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,24 +121,19 @@ type blobTestStore struct {
 }
 
 func (s *blobTestStore) QueryDocuments(ctx context.Context, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error) {
-	page, limit := 0, len(s.documents)
-	if opts.Page != nil {
-		page = *opts.Page
-	}
-	if opts.Limit != nil {
-		limit = *opts.Limit
-	}
-
-	start := page * limit
-	if start >= len(s.documents) {
-		return nil, int64(len(s.documents)), nil
+	documents := make([]model.PersistedDocument, 0, len(s.documents))
+	for _, d := range s.documents {
+		if opts.AfterSource == nil || d.Source().String() > *opts.AfterSource {
+			documents = append(documents, d.(model.PersistedDocument))
+		}
 	}
 
-	end := min(start+limit, len(s.documents))
+	slices.SortFunc(documents, func(a, b model.PersistedDocument) int {
+		return strings.Compare(a.Source().String(), b.Source().String())
+	})
 
-	documents := make([]model.PersistedDocument, 0, end-start)
-	for _, d := range s.documents[start:end] {
-		documents = append(documents, d.(model.PersistedDocument))
+	if opts.Limit != nil && len(documents) > *opts.Limit {
+		documents = documents[:*opts.Limit]
 	}
 
 	return documents, int64(len(s.documents)), nil
