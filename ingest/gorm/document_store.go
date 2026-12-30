@@ -192,7 +192,7 @@ func (s *Store) GetDocumentByID(ctx context.Context, id model.DocumentID) (model
 	var document Document
 
 	err := s.withRetry(ctx, false, func(ctx context.Context, db *gorm.DB) error {
-		if err := db.Preload(clause.Associations).Preload("Sections", "parent_id is null").First(&document, "id = ?", id).Error; err != nil {
+		if err := db.Preload(clause.Associations).First(&document, "id = ?", id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errors.WithStack(ingest.ErrNotFound)
 			}
@@ -205,6 +205,8 @@ func (s *Store) GetDocumentByID(ctx context.Context, id model.DocumentID) (model
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+
+	document.nestSections()
 
 	return &wrappedDocument{&document}, nil
 }
@@ -614,7 +616,7 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 		query := db.Limit(limit).Offset(page * limit)
 
 		if !opts.HeaderOnly {
-			query = query.Preload(clause.Associations).Preload("Sections")
+			query = query.Preload(clause.Associations)
 		} else {
 			// Metadata belongs to the header: it is a short JSON blob, unlike
 			// Content, and callers listing documents need it to know which keys
@@ -648,6 +650,7 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 
 	wrappedDocuments := make([]model.PersistedDocument, 0, len(documents))
 	for _, d := range documents {
+		d.nestSections()
 		wrappedDocuments = append(wrappedDocuments, &wrappedDocument{d})
 	}
 
@@ -811,7 +814,7 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 		query = query.Limit(limit).Offset(page * limit).Order(sortColumn + " " + sortDir)
 
 		if !opts.HeaderOnly {
-			query = query.Preload(clause.Associations).Preload("Sections")
+			query = query.Preload(clause.Associations)
 		} else {
 			// Metadata belongs to the header: it is a short JSON blob, unlike
 			// Content, and callers listing documents need it to know which keys
@@ -831,6 +834,7 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 
 	wrappedDocuments := make([]model.PersistedDocument, 0, len(documents))
 	for _, d := range documents {
+		d.nestSections()
 		wrappedDocuments = append(wrappedDocuments, &wrappedDocument{d})
 	}
 

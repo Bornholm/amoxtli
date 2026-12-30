@@ -1,9 +1,11 @@
 package gorm
 
 import (
+	"cmp"
 	"encoding/json"
 	"log/slog"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/bornholm/amoxtli/internal/filternorm"
@@ -24,6 +26,31 @@ type Document struct {
 	// Metadata holds arbitrary document metadata serialized as JSON, used for
 	// metadata filtering at search time.
 	Metadata []byte
+}
+
+// nestSections turns the sections loaded with the document, a flat list of all
+// of them, into the tree they were saved from: only the top-level ones stay in
+// Sections, in the order of the text.
+func (d *Document) nestSections() {
+	byID := make(map[string]*Section, len(d.Sections))
+	for _, s := range d.Sections {
+		byID[s.ID] = s
+	}
+
+	slices.SortFunc(d.Sections, func(a, b *Section) int {
+		return cmp.Or(cmp.Compare(a.Start, b.Start), cmp.Compare(a.End, b.End), cmp.Compare(a.ID, b.ID))
+	})
+
+	var top []*Section
+	for _, s := range d.Sections {
+		if s.ParentID == nil || byID[*s.ParentID] == nil {
+			top = append(top, s)
+			continue
+		}
+		s.Parent = byID[*s.ParentID]
+		s.Parent.Sections = append(s.Parent.Sections, s)
+	}
+	d.Sections = top
 }
 
 type wrappedDocument struct {
