@@ -27,10 +27,13 @@ func (i *Index) RestoreDocuments(ctx context.Context, documents []model.Document
 	}
 
 	for _, d := range documents {
-		if source := d.Source(); source != nil {
-			if err := i.DeleteBySource(ctx, source); err != nil {
-				return errors.WithStack(err)
-			}
+		source := d.Source()
+		if source == nil {
+			return errors.New("source missing")
+		}
+
+		if err := i.DeleteBySource(ctx, source); err != nil {
+			return errors.WithStack(err)
 		}
 
 		err := model.WalkSections(d, func(s model.Section) error {

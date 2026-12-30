@@ -19,6 +19,12 @@ func (i *Index) RestoreDocuments(ctx context.Context, documents []model.Document
 	return nil
 }
 
+// Restorable implements backup.ConditionallyRestorable: whether an index has to
+// be made again from the documents.
+func (i *Index) Restorable() bool {
+	return len(i.getRestorables()) > 0
+}
+
 func (i *Index) getRestorables() []backup.Restorable {
 	restorables := make([]backup.Restorable, 0)
 
@@ -31,4 +37,7 @@ func (i *Index) getRestorables() []backup.Restorable {
 	return restorables
 }
 
-var _ backup.Restorable = &Index{}
+var (
+	_ backup.Restorable              = &Index{}
+	_ backup.ConditionallyRestorable = &Index{}
+)

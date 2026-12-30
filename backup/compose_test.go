@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -114,3 +115,36 @@ func (d *dummySnapshot) RestoreSnapshot(ctx context.Context, r io.Reader) error 
 }
 
 var _ Snapshotable = &dummySnapshot{}
+
+func TestRestoreSnapshotWarnsAboutMissingParts(t *testing.T) {
+	ctx := context.Background()
+	first := WithSnapshotID("first", &dummySnapshot{data: "1", onRestore: func([]byte) {}})
+	second := WithSnapshotID("second", &dummySnapshot{data: "2", onRestore: func([]byte) {}})
+
+	restore := func(saved, restored *Composite) string {
+		t.Helper()
+		reader, err := saved.GenerateSnapshot(ctx)
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		defer reader.Close()
+
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(previous)
+
+		if err := restored.RestoreSnapshot(ctx, reader); err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		return logs.String()
+	}
+
+	both := ComposeSnapshots("b", first, second)
+	if logs := restore(both, both); logs != "" {
+		t.Errorf("unexpected logs: %s", logs)
+	}
+	if logs := restore(ComposeSnapshots("b", first), both); strings.Count(logs, "nothing to restore") != 1 || !strings.Contains(logs, "snapshotID=second") {
+		t.Errorf("unexpected logs: %s", logs)
+	}
+}

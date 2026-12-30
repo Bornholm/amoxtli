@@ -40,4 +40,12 @@ func TestRestoreDocumentsReplaces(t *testing.T) {
 			t.Errorf("expected %d sections, got %d (%v)", tc.want, got, err)
 		}
 	}
+
+	doc, err := markdown.Parse([]byte("# A\n"))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	if err := idx.RestoreDocuments(t.Context(), []model.Document{doc}); err == nil {
+		t.Error("expected an error for a document without a source")
+	}
 }

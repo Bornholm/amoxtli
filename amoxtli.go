@@ -692,7 +692,7 @@ func (c *Codex) Reindex(ctx context.Context) (task.ID, error) {
 // made again from the documents, such as the full-text one, are left out:
 // Restore does it.
 func (c *Codex) Backup(ctx context.Context) (io.ReadCloser, error) {
-	reader, err := c.compositeSnapshotable().GenerateSnapshot(ctx)
+	reader, err := c.compositeSnapshotable(ctx).GenerateSnapshot(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -702,7 +702,7 @@ func (c *Codex) Backup(ctx context.Context) (io.ReadCloser, error) {
 
 // Restore synchronously restores a snapshot previously produced by Backup.
 func (c *Codex) Restore(ctx context.Context, r io.Reader) error {
-	if err := c.compositeSnapshotable().RestoreSnapshot(ctx, r); err != nil {
+	if err := c.compositeSnapshotable(ctx).RestoreSnapshot(ctx, r); err != nil {
 		return errors.WithStack(err)
 	}
 
@@ -730,6 +730,9 @@ func (c *Codex) restoreIndexes(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	if conditional, ok := c.index.(backup.ConditionallyRestorable); ok && !conditional.Restorable() {
+		return nil
+	}
 
 	batch := make([]model.Document, 0, restoreBatchSize)
 	flush := func() error {
@@ -755,11 +758,13 @@ func (c *Codex) restoreIndexes(ctx context.Context) error {
 	return flush()
 }
 
-func (c *Codex) compositeSnapshotable() *backup.Composite {
+func (c *Codex) compositeSnapshotable(ctx context.Context) *backup.Composite {
 	snapshotables := make([]backup.IdentifiedSnapshotable, 0)
 
 	if snapshotableIndex, ok := c.index.(backup.Snapshotable); ok {
 		snapshotables = append(snapshotables, backup.WithSnapshotID("index-v1", snapshotableIndex))
+	} else if _, ok := c.index.(backup.Restorable); !ok {
+		slog.WarnContext(ctx, "index left out of the snapshots: its documents must be indexed again after a restore")
 	}
 
 	if snapshotableStore, ok := c.store.(backup.Snapshotable); ok {

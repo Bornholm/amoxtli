@@ -11,3 +11,10 @@ import (
 type Restorable interface {
 	RestoreDocuments(ctx context.Context, documents []model.Document) error
 }
+
+// ConditionallyRestorable is implemented by what is Restorable or not depending
+// on its configuration, typically a composite index. It saves reading every
+// document for nothing.
+type ConditionallyRestorable interface {
+	Restorable() bool
+}

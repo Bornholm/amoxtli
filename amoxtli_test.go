@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -202,6 +203,77 @@ func TestRestoreFillsTheFullTextIndex(t *testing.T) {
 		if got := search(restored, "copper"); len(got) != 0 {
 			t.Errorf("%s: the former version is still found: %v", name, got)
 		}
+	}
+}
+
+// plainIndex hides all that an index can do besides index.Index.
+type (
+	searchIndex = index.Index
+	plainIndex  struct{ searchIndex }
+)
+
+// restorableIndex counts the documents it is given to index again.
+type restorableIndex struct {
+	plainIndex
+	restorable bool
+	documents  int
+}
+
+func (i *restorableIndex) Restorable() bool { return i.restorable }
+
+func (i *restorableIndex) RestoreDocuments(ctx context.Context, documents []model.Document) error {
+	i.documents += len(documents)
+	return nil
+}
+
+// An index that is neither saved nor made again is empty after a restore: it
+// has to be told.
+func TestBackupWarnsAboutTheIndex(t *testing.T) {
+	ctx := context.Background()
+	source, collID := newBleveCodex(t)
+	if err := source.IndexFileSync(ctx, collID, "a.md", strings.NewReader("# A\n\nzinc\n"), WithIndexFileSource(&url.URL{Scheme: "file", Path: "/a.md"})); err != nil {
+		t.Fatalf("IndexFileSync: %+v", errors.WithStack(err))
+	}
+
+	plain := plainIndex{source.Index()}
+	needed := &restorableIndex{plainIndex: plain, restorable: true}
+	useless := &restorableIndex{plainIndex: plain}
+
+	for name, tc := range map[string]struct {
+		option Option
+		warned bool
+	}{
+		"plain":             {WithIndex(plain), true},
+		"plain in pipeline": {WithIndexers(Indexer{ID: "plain", Index: plain, Weight: 1}), true},
+		"restorable":        {WithIndex(needed), false},
+		"not restorable":    {WithIndex(useless), false},
+		"bleve":             {WithIndex(source.Index()), false},
+	} {
+		codex, err := New(ctx, WithStore(source.store), tc.option)
+		if err != nil {
+			t.Fatalf("%s: %+v", name, errors.WithStack(err))
+		}
+
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		reader, err := codex.Backup(ctx)
+		if err == nil {
+			err = codex.Restore(ctx, reader)
+			reader.Close()
+		}
+		slog.SetDefault(previous)
+		if err != nil {
+			t.Fatalf("%s: %+v", name, errors.WithStack(err))
+		}
+
+		if got := strings.Contains(logs.String(), "index left out of the snapshots"); got != tc.warned {
+			t.Errorf("%s: warned = %v, logs: %s", name, got, logs.String())
+		}
+	}
+
+	if needed.documents != 1 || useless.documents != 0 {
+		t.Errorf("%d and %d documents indexed again, want 1 and 0", needed.documents, useless.documents)
 	}
 }
 
