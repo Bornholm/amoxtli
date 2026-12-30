@@ -428,6 +428,17 @@ conserve la formulation d'origine.
   --source-like 'file:///docs/%'` puis `amoxtli sync`, ou un `add` sur les
   fichiers concernés (une source déjà connue est remplacée).
 
+### Supprimer par lot (`doc delete`)
+
+- `--collection`, `--orphaned` et `--source-like` se cumulent : un document doit
+  répondre à tous pour être supprimé. Les identifiants et `--source`, eux,
+  s'ajoutent à cette sélection.
+- `--source-like` cherche son motif n'importe où dans la source. `%` y remplace
+  un texte quelconque et `_` un caractère quelconque : `my_docs` sélectionne aussi
+  `my-docs`. Avec SQLite, majuscules et minuscules sont confondues ; avec
+  PostgreSQL, non.
+- `--dry-run` affiche les documents qui seraient supprimés, sans rien supprimer.
+
 ### Chemins sources (`--base-dir`)
 
 Par défaut, `add` et `sync` enregistrent chaque document avec le chemin **absolu**

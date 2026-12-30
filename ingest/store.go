@@ -66,7 +66,8 @@ type QueryDocumentsOptions struct {
 	// Do not retrieve associations
 	HeaderOnly bool
 
-	// Filters
+	// Filters: a document has to match all of them, and the total returned with
+	// the page only counts those that do
 
 	// Documents matching the given source
 	MatchingSource *url.URL

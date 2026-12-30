@@ -161,7 +161,7 @@ func newDocListCommand(opts *rootOptions) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVarP(&collection, "collection", "c", "", "restrict to a collection (label or ID)")
 	flags.BoolVar(&orphaned, "orphaned", false, "only documents without a collection")
-	flags.StringVar(&sourceLike, "source-like", "", "only documents whose source matches this pattern")
+	flags.StringVar(&sourceLike, "source-like", "", "only documents whose source contains this pattern (% for any text, _ for any character)")
 	flags.IntVar(&page, "page", 0, "page number (1-based)")
 	flags.IntVar(&limit, "limit", 50, "page size")
 	flags.StringVar(&sortBy, "sort", "", "sort column: source or created_at")
@@ -306,7 +306,7 @@ func newDocDeleteCommand(opts *rootOptions) *cobra.Command {
 	flags.StringVarP(&collection, "collection", "c", "", "delete documents in a collection (label or ID)")
 	flags.BoolVar(&orphaned, "orphaned", false, "delete documents without a collection")
 	flags.StringVar(&source, "source", "", "delete the document with this exact source URL")
-	flags.StringVar(&sourceLike, "source-like", "", "delete documents whose source matches this pattern")
+	flags.StringVar(&sourceLike, "source-like", "", "delete documents whose source contains this pattern (% for any text, _ for any character)")
 	flags.BoolVar(&dryRun, "dry-run", false, "list matching documents without deleting")
 	flags.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 
