@@ -15,8 +15,9 @@ import (
 // all the documents, in any collection or none. The filters, the paging and the order of opts apply
 // as they do in the queries of the store, except AfterSource.
 //
-// The store does not know the metadata filters: with one, every header is read,
-// whatever the page.
+// The store does not know the metadata filters: with one, every header is read
+// and those of all the matching documents are kept in memory, whatever the page.
+// The store has to support AfterSource then, as for WalkDocumentHeaders.
 func ListDocuments(ctx context.Context, store Store, collection *model.CollectionID, filter index.Filter, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error) {
 	opts.HeaderOnly = true
 	opts.AfterSource = nil

@@ -78,7 +78,8 @@ type ListDocumentsOptions struct {
 	SourcePattern string
 	// Filter keeps the documents whose metadata it matches — a facet value
 	// picked by a user, typically. Like facets, it is evaluated over the
-	// document headers: the whole collection is read to count the total.
+	// document headers: the whole collection is read to count the total. A custom
+	// store has to support QueryDocumentsOptions.AfterSource.
 	Filter index.Filter
 }
 

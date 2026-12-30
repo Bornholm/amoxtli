@@ -121,14 +121,23 @@ type writingStore struct {
 	write func()
 }
 
+func (s *writingStore) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOptions) ([]model.PersistedDocument, int64, error) {
+	defer s.writeOnce()
+
+	return s.Store.QueryDocuments(ctx, opts)
+}
+
 func (s *writingStore) QueryDocumentsByCollectionID(ctx context.Context, id model.CollectionID, opts ingest.QueryDocumentsOptions) ([]model.PersistedDocument, int64, error) {
-	documents, total, err := s.Store.QueryDocumentsByCollectionID(ctx, id, opts)
+	defer s.writeOnce()
+
+	return s.Store.QueryDocumentsByCollectionID(ctx, id, opts)
+}
+
+func (s *writingStore) writeOnce() {
 	if s.write != nil {
 		s.write()
 		s.write = nil
 	}
-
-	return documents, total, err
 }
 
 // A document saved again while the headers are read is neither missed nor
@@ -153,23 +162,27 @@ func testListDocumentsWhileWriting(t *testing.T, ctx context.Context, store *Sto
 	}
 	save(0, count)
 
-	// Both among the documents already read and those to come, in any order.
-	writing := &writingStore{Store: store, write: func() {
-		save(0, 20)
-		save(count-20, count)
-	}}
+	id, limit, pattern := coll.ID(), 2*count, "/writing/"
 
-	id, limit := coll.ID(), 2*count
+	for name, collection := range map[string]*model.CollectionID{"all": nil, "collection": &id} {
+		// Among the documents already read as well as those to come.
+		written := false
+		writing := &writingStore{Store: store, write: func() {
+			save(0, 20)
+			save(count-20, count)
+			written = true
+		}}
 
-	documents, total, err := ingest.ListDocuments(ctx, writing, &id, index.Filter{index.NotExists("missing")}, ingest.QueryDocumentsOptions{Limit: &limit})
-	if err != nil {
-		t.Fatalf("%+v", errors.WithStack(err))
-	}
+		documents, total, err := ingest.ListDocuments(ctx, writing, collection, index.Filter{index.NotExists("missing")}, ingest.QueryDocumentsOptions{Limit: &limit, SourcePattern: &pattern})
+		if err != nil {
+			t.Fatalf("%s: %+v", name, errors.WithStack(err))
+		}
 
-	paths := listedPaths(documents)
-	slices.Sort(paths)
-	if distinct := len(slices.Compact(paths)); total != count || distinct != count {
-		t.Errorf("expected %d documents, got %d of which %d distinct", count, total, distinct)
+		paths := listedPaths(documents)
+		slices.Sort(paths)
+		if distinct := len(slices.Compact(paths)); !written || total != count || distinct != count {
+			t.Errorf("%s: expected %d documents, got %d of which %d distinct (written: %t)", name, count, total, distinct, written)
+		}
 	}
 }
 
