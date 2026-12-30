@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/ingest"
@@ -329,3 +330,62 @@ func (i *visitedIndex) Index(ctx context.Context, doc model.Document, funcs ...i
 }
 
 func (i *visitedIndex) DeleteBySource(ctx context.Context, source *url.URL) error { return nil }
+
+func TestQueryDocumentsOrder(t *testing.T) {
+	ctx := context.Background()
+
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "store.sqlite"))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	defer store.Close()
+
+	coll, err := store.CreateCollection(ctx, "order")
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	for _, name := range []string{"b", "c", "a"} {
+		if err := store.SaveDocuments(ctx, newWalkedDocument(t, "file:///"+name, coll)); err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	for _, tc := range []struct{ by, order, all, collection string }{
+		{"", "", "abc", "acb"},
+		{"source", "asc", "abc", "abc"},
+		{"source", "", "cba", "cba"},
+		{"created_at", "asc", "bca", "bca"},
+		{"", "desc", "acb", "acb"},
+	} {
+		opts := ingest.QueryDocumentsOptions{HeaderOnly: true}
+		if tc.by != "" {
+			opts.SortBy = &tc.by
+		}
+		if tc.order != "" {
+			opts.SortOrder = &tc.order
+		}
+
+		all, _, err := store.QueryDocuments(ctx, opts)
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		collection, _, err := store.QueryDocumentsByCollectionID(ctx, coll.ID(), opts)
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+
+		names := func(documents []model.PersistedDocument) (names string) {
+			for _, d := range documents {
+				names += d.Source().Path[1:]
+			}
+			return names
+		}
+		if got := names(all); got != tc.all {
+			t.Errorf("sort %q %q: expected %s, got %s", tc.by, tc.order, tc.all, got)
+		}
+		if got := names(collection); got != tc.collection {
+			t.Errorf("sort %q %q in a collection: expected %s, got %s", tc.by, tc.order, tc.collection, got)
+		}
+	}
+}

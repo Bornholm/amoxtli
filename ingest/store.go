@@ -28,7 +28,8 @@ type Store interface {
 	DeleteDocumentBySource(ctx context.Context, source *url.URL) error
 	DeleteDocumentByID(ctx context.Context, ids ...model.DocumentID) error
 
-	// QueryDocuments returns a page of the documents, in the order of their sources.
+	// QueryDocuments returns a page of the documents, in the order of their sources
+	// unless opts asks for another.
 	// Pages numbered with Page shift when documents are added or removed: read all
 	// the documents with WalkDocuments or WalkDocumentHeaders.
 	QueryDocuments(ctx context.Context, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error)
@@ -88,7 +89,8 @@ type QueryDocumentsOptions struct {
 	// Documents matching the given source pattern (LIKE %pattern%)
 	SourcePattern *string
 
-	// Column to sort by: "source" or "created_at" (default)
+	// Column to sort by: "source" or "created_at" (default). QueryDocuments sorts
+	// by ascending source when neither this nor SortOrder is given.
 	SortBy *string
 
 	// Sort direction: "asc" or "desc" (default)

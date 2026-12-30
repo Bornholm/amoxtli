@@ -613,7 +613,12 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 			return errors.WithStack(err)
 		}
 
-		query := db.Order("source").Limit(limit).Offset(page * limit)
+		order := "source"
+		if opts.SortBy != nil || opts.SortOrder != nil {
+			order = documentOrder(opts)
+		}
+
+		query := db.Order(order).Limit(limit).Offset(page * limit)
 
 		if opts.AfterSource != nil {
 			query = query.Where("source > ?", *opts.AfterSource)
@@ -805,28 +810,11 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 			return errors.WithStack(err)
 		}
 
-		// Build ORDER BY from whitelist to prevent SQL injection
-		sortColumn := "created_at"
-		if opts.SortBy != nil && *opts.SortBy == "source" {
-			sortColumn = "source"
-		}
-		sortDir := "DESC"
-		if opts.SortOrder != nil && strings.ToLower(*opts.SortOrder) == "asc" {
-			sortDir = "ASC"
-		}
-
-		order := sortColumn + " " + sortDir
-		if sortColumn != "source" {
-			// Documents saved together may share their date.
-			order += ", source"
-		}
-
 		if opts.AfterSource != nil {
 			query = query.Where("source > ?", *opts.AfterSource)
-			order = "source"
 		}
 
-		query = query.Limit(limit).Offset(page * limit).Order(order)
+		query = query.Limit(limit).Offset(page * limit).Order(documentOrder(opts))
 
 		if !opts.HeaderOnly {
 			query = query.Preload(clause.Associations)
@@ -854,6 +842,26 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 	}
 
 	return wrappedDocuments, total, nil
+}
+
+// documentOrder returns the ORDER BY of opts, built from known columns only to
+// prevent SQL injection.
+func documentOrder(opts ingest.QueryDocumentsOptions) string {
+	if opts.AfterSource != nil {
+		return "source"
+	}
+
+	direction := "DESC"
+	if opts.SortOrder != nil && strings.ToLower(*opts.SortOrder) == "asc" {
+		direction = "ASC"
+	}
+
+	if opts.SortBy != nil && *opts.SortBy == "source" {
+		return "source " + direction
+	}
+
+	// Documents saved together may share their date.
+	return "created_at " + direction + ", source"
 }
 
 // UpdateDocumentMetadata implements ingest.DocumentUpdater.
