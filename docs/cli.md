@@ -270,11 +270,12 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 Options globales : `--json` (sortie machine), `-C <dir>`, `--config <fichier>`,
 `-v/--verbose` (journalisation debug sur stderr).
 
-Les filtres de métadonnées de `search --filter` et `doc` acceptent les
-opérateurs `=`, `!=`, `>`, `>=`, `<`, `<=` (ex. `--filter year>=2020`), plus
-deux formes de présence : `clé?` (le document porte la clé) et `!clé` (il ne la
-porte pas). Les valeurs sont typées automatiquement (`true`/`false` en booléen,
-nombre, sinon chaîne).
+Les filtres de métadonnées de `search --filter` acceptent les opérateurs `=`,
+`!=`, `>`, `>=`, `<`, `<=` (ex. `--filter 'year>=2020'`), plus deux formes de
+présence : `clé?` (le document porte la clé) et `!clé` (il ne la porte pas). Les
+valeurs sont typées automatiquement (`true`/`false` en booléen, nombre, sinon
+chaîne). Les guillemets sont nécessaires avec `<`, `>`, `!` et `?`, que le shell
+interprète sinon.
 
 Un `--cursor` est lié au `--filter` avec lequel il a été émis : le rejouer sous
 un filtre différent est refusé (il désignerait une position dans un autre
@@ -283,7 +284,7 @@ première page. Un filtre équivalent mais écrit autrement (conditions
 réordonnées, `2020` au lieu de `2020.0`) reste accepté.
 
 ⚠️ Tous les opérateurs **exigent que la clé soit présente**, `!=` compris :
-`--filter "type!=code"` ne remonte pas les documents dépourvus de `type`. C'est
+`--filter 'type!=code'` ne remonte pas les documents dépourvus de `type`. C'est
 la sémantique « SQL NULL-like » (voir
 [docs/architecture.md](architecture.md#sémantique-du-filtre)) ; pour cibler
 l'absence, utiliser `--filter '!type'`. Les clés sont limitées à
@@ -349,16 +350,16 @@ indexé, directement utilisables comme clés de `--filter` :
 |-----|--------|-------------------|
 | `filename` | Nom du fichier, extension comprise | `--filter filename=cli.md` |
 | `extension` | Extension en minuscules, sans le point | `--filter extension=md` |
-| `size` | Taille en octets | `--filter size>100000` |
-| `mtime` | Date de dernière modification sur disque | `--filter mtime>=2026-01-01T00:00:00Z` |
+| `size` | Taille en octets | `--filter 'size>100000'` |
+| `mtime` | Date de dernière modification sur disque | `--filter 'mtime>=2026-01-01T00:00:00Z'` |
 | `dirname` | Répertoire du fichier, exprimé comme la source (relatif à `--base-dir` s'il est posé, absolu sinon) | `--filter dirname=/docs` |
-| `indexed_at` | Date de passage à l'indexation | `--filter indexed_at<2026-01-01T00:00:00Z` |
+| `indexed_at` | Date de passage à l'indexation | `--filter 'indexed_at<2026-01-01T00:00:00Z'` |
 | `lang` | Langue naturelle dominante du document, code ISO 639-1 | `--filter lang=fr` |
 
 ```bash
 amoxtli sync --base-dir . ./docs
 amoxtli search "authentification" --filter dirname=/docs/guides --filter extension=md
-amoxtli search "authentification" --filter indexed_at'<'2026-01-01T00:00:00Z   # documents jamais rafraîchis depuis
+amoxtli search "authentification" --filter 'indexed_at<2026-01-01T00:00:00Z'   # seulement parmi les documents indexés avant 2026
 ```
 
 - Les dates sont stockées au format canonique (RFC 3339, UTC, précision
