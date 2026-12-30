@@ -74,6 +74,8 @@ func walkPages(
 			return nil
 		}
 
+		// The whole page before any call to fn: a store that ignores AfterSource
+		// gives the same page again and again.
 		var last string
 
 		for _, doc := range documents {
@@ -84,10 +86,11 @@ func walkPages(
 
 			last = source.String()
 			if opts.AfterSource != nil && last == *opts.AfterSource {
-				// The same page again and again, otherwise.
 				return errors.New("the store does not support QueryDocumentsOptions.AfterSource")
 			}
+		}
 
+		for _, doc := range documents {
 			if err := fn(doc); err != nil {
 				return err
 			}

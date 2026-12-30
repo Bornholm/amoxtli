@@ -123,6 +123,9 @@ type blobTestStore struct {
 func (s *blobTestStore) QueryDocuments(ctx context.Context, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error) {
 	documents := make([]model.PersistedDocument, 0, len(s.documents))
 	for _, d := range s.documents {
+		if opts.MatchingSource != nil && d.Source().String() != opts.MatchingSource.String() {
+			continue
+		}
 		if opts.AfterSource == nil || d.Source().String() > *opts.AfterSource {
 			documents = append(documents, d.(model.PersistedDocument))
 		}
