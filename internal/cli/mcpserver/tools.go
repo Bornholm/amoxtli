@@ -114,7 +114,7 @@ type collectionResult struct {
 
 type listDocumentsInput struct {
 	Collection string `json:"collection,omitempty" jsonschema:"restrict to a collection label or ID"`
-	SourceLike string `json:"source_like,omitempty" jsonschema:"only documents whose source matches this pattern"`
+	SourceLike string `json:"source_like,omitempty" jsonschema:"only documents whose source contains this pattern (% for any text, _ for any character)"`
 	Limit      int    `json:"limit,omitempty" jsonschema:"maximum number of documents (default 20)"`
 	// Page walks a corpus larger than one response can carry, rather than
 	// having the client cut the listing mid-document.

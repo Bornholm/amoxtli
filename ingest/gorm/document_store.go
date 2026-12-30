@@ -609,7 +609,7 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 			page = *opts.Page
 		}
 
-		if err := db.Model(&Document{}).Count(&total).Error; err != nil {
+		if err := filterDocuments(db.Model(&Document{}), opts).Count(&total).Error; err != nil {
 			return errors.WithStack(err)
 		}
 
@@ -624,21 +624,7 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 			query = query.Omit(clause.Associations).Select("ID", "CreatedAt", "UpdatedAt", "Source", "ETag", "Metadata")
 		}
 
-		if opts.MatchingSource != nil {
-			query = query.Where("source = ?", opts.MatchingSource.String())
-		}
-
-		if opts.Orphaned != nil {
-			if *opts.Orphaned {
-				// Find documents that have no collections attached
-				query = query.Where("id NOT IN (SELECT document_id FROM documents_collections)")
-			} else {
-				// Find documents that have at least one collection attached
-				query = query.Where("id IN (SELECT document_id FROM documents_collections)")
-			}
-		}
-
-		if err := query.Find(&documents).Error; err != nil {
+		if err := filterDocuments(query, opts).Find(&documents).Error; err != nil {
 			return errors.WithStack(err)
 		}
 
@@ -655,6 +641,30 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 	}
 
 	return wrappedDocuments, total, nil
+}
+
+// filterDocuments applies every filter of opts. A deletion selects its documents
+// with them: one left out would delete more than what was asked.
+func filterDocuments(query *gorm.DB, opts ingest.QueryDocumentsOptions) *gorm.DB {
+	if opts.MatchingSource != nil {
+		query = query.Where("source = ?", opts.MatchingSource.String())
+	}
+
+	if opts.SourcePattern != nil && *opts.SourcePattern != "" {
+		query = query.Where("source LIKE ?", "%"+*opts.SourcePattern+"%")
+	}
+
+	if opts.Orphaned != nil {
+		if *opts.Orphaned {
+			// Find documents that have no collections attached
+			query = query.Where("id NOT IN (SELECT document_id FROM documents_collections)")
+		} else {
+			// Find documents that have at least one collection attached
+			query = query.Where("id IN (SELECT document_id FROM documents_collections)")
+		}
+	}
+
+	return query
 }
 
 // SaveDocuments implements ingest.Store. The whole batch is written in a
@@ -792,10 +802,8 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 			string(collectionID),
 		)
 
-		// Apply source pattern filter before count so total reflects the filter
-		if opts.SourcePattern != nil && *opts.SourcePattern != "" {
-			query = query.Where("source LIKE ?", "%"+*opts.SourcePattern+"%")
-		}
+		// Before the count, so that the total reflects the filters.
+		query = filterDocuments(query, opts)
 
 		if err := query.Count(&total).Error; err != nil {
 			return errors.WithStack(err)
