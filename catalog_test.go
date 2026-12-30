@@ -297,6 +297,13 @@ func TestCodexListDocumentsFilter(t *testing.T) {
 		t.Errorf("expected the tagged document only, got %d %+v", total, err)
 	}
 
+	// An empty ID is no collection, not all of them.
+	for _, filter := range []index.Filter{nil, {index.Eq("type", "contrat")}} {
+		if documents, total, err := codex.ListDocuments(ctx, "", ListDocumentsOptions{Filter: filter}); err != nil || total != 0 || len(documents) != 0 {
+			t.Errorf("expected no document without a collection, got %d of %d %+v", len(documents), total, err)
+		}
+	}
+
 	if _, _, err := codex.ListDocuments(ctx, collID, ListDocumentsOptions{Filter: index.Filter{index.Eq("bad key", "x")}}); err == nil {
 		t.Error("expected an invalid filter key to be rejected")
 	}

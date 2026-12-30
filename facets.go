@@ -39,10 +39,6 @@ type FacetKey struct {
 	Count int
 }
 
-// facetPageSize is the number of document headers read per store query to filter
-// a listing.
-const facetPageSize = 500
-
 // Facets returns the distinct values of a metadata key and the number of
 // documents carrying each, most frequent first. The elements of an array value
 // are counted one by one. Reserved keys (see model.ReservedMetadataPrefix)

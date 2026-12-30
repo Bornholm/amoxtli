@@ -69,7 +69,8 @@ func (c *Codex) DeleteCollection(ctx context.Context, id model.CollectionID) err
 
 // ListDocumentsOptions pages through the documents of a collection.
 type ListDocumentsOptions struct {
-	// Page is the 0-based page index.
+	// Page is the 0-based page index. Documents saved or deleted between two
+	// calls move the others from one page to the next.
 	Page int
 	// Limit is the page size; 0 defaults to 50.
 	Limit int
@@ -77,7 +78,8 @@ type ListDocumentsOptions struct {
 	SourcePattern string
 	// Filter keeps the documents whose metadata it matches — a facet value
 	// picked by a user, typically. Like facets, it is evaluated over the
-	// document headers: the whole collection is read to count the total.
+	// document headers: the whole collection is read to count the total. A custom
+	// store has to support QueryDocumentsOptions.AfterSource.
 	Filter index.Filter
 }
 
@@ -91,67 +93,19 @@ func (c *Codex) ListDocuments(ctx context.Context, collectionID model.Collection
 	page := max(opts.Page, 0)
 
 	query := ingest.QueryDocumentsOptions{
-		Page:       &page,
-		Limit:      &limit,
-		HeaderOnly: true,
+		Page:  &page,
+		Limit: &limit,
 	}
 	if opts.SourcePattern != "" {
 		query.SourcePattern = &opts.SourcePattern
 	}
 
-	if len(opts.Filter) > 0 {
-		return c.listFilteredDocuments(ctx, collectionID, query, opts.Filter, page, limit)
-	}
-
-	documents, total, err := c.store.QueryDocumentsByCollectionID(ctx, collectionID, query)
+	documents, total, err := ingest.ListDocuments(ctx, c.store, &collectionID, opts.Filter, query)
 	if err != nil {
 		return nil, 0, errors.WithStack(err)
 	}
 
 	return documents, total, nil
-}
-
-// listFilteredDocuments pages through the documents of the collection
-// matching the metadata filter.
-func (c *Codex) listFilteredDocuments(ctx context.Context, collectionID model.CollectionID, query ingest.QueryDocumentsOptions, filter index.Filter, page, limit int) ([]model.PersistedDocument, int64, error) {
-	if err := filter.Validate(); err != nil {
-		return nil, 0, errors.WithStack(err)
-	}
-
-	var (
-		matching []model.PersistedDocument
-		total    int64
-		skip     = page * limit
-	)
-
-	pageSize := facetPageSize
-	query.Limit = &pageSize
-
-	for storePage := 0; ; storePage++ {
-		if err := ctx.Err(); err != nil {
-			return nil, 0, errors.WithStack(err)
-		}
-
-		query.Page = &storePage
-		documents, _, err := c.store.QueryDocumentsByCollectionID(ctx, collectionID, query)
-		if err != nil {
-			return nil, 0, errors.WithStack(err)
-		}
-
-		for _, d := range documents {
-			if !filter.Matches(model.Metadata(d)) {
-				continue
-			}
-			if total >= int64(skip) && len(matching) < limit {
-				matching = append(matching, d)
-			}
-			total++
-		}
-
-		if len(documents) < pageSize {
-			return matching, total, nil
-		}
-	}
 }
 
 // CountDocuments returns the number of documents of the codex, each counted
