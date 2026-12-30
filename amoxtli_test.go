@@ -217,13 +217,14 @@ type restorableIndex struct {
 	plainIndex
 	restorable bool
 	documents  int
+	err        error
 }
 
 func (i *restorableIndex) Restorable() bool { return i.restorable }
 
 func (i *restorableIndex) RestoreDocuments(ctx context.Context, documents []model.Document) error {
 	i.documents += len(documents)
-	return nil
+	return i.err
 }
 
 // An index that is neither saved nor made again is empty after a restore: it
@@ -274,6 +275,21 @@ func TestBackupWarnsAboutTheIndex(t *testing.T) {
 
 	if needed.documents != 1 || useless.documents != 0 {
 		t.Errorf("%d and %d documents indexed again, want 1 and 0", needed.documents, useless.documents)
+	}
+
+	// An index that cannot be made again fails the restore.
+	needed.err = errors.New("disk full")
+	codex, err := New(ctx, WithStore(source.store), WithIndex(needed))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	reader, err := codex.Backup(ctx)
+	if err != nil {
+		t.Fatalf("Backup: %+v", errors.WithStack(err))
+	}
+	defer reader.Close()
+	if err := codex.Restore(ctx, reader); !errors.Is(err, needed.err) || !strings.Contains(err.Error(), "documents restored, but not every index") {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 
