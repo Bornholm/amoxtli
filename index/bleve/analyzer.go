@@ -11,6 +11,7 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/char/asciifolding"
 	"github.com/blevesearch/bleve/v2/analysis/lang/en"
 	"github.com/blevesearch/bleve/v2/registry"
+	"github.com/pkg/errors"
 
 	_ "github.com/blevesearch/bleve/v2/analysis/lang/ar"
 	_ "github.com/blevesearch/bleve/v2/analysis/lang/bg"
@@ -59,10 +60,13 @@ const (
 
 type DetectLangAppendCharFilter struct {
 	defaultLang string
+	// languages are those a text too short for the detection is written in, any
+	// when empty.
+	languages []string
 }
 
 func (c *DetectLangAppendCharFilter) Filter(input []byte) []byte {
-	langs := lang.DetectAll(string(input), lang.MaxDetected)
+	langs := lang.DetectAllAmong(string(input), lang.MaxDetected, c.languages)
 
 	hasDefLang := slices.Contains(langs, c.defaultLang)
 	if !hasDefLang {
@@ -215,6 +219,25 @@ func init() {
 
 	registry.RegisterAnalyzer(AnalyzerDynamicLang, dynamicLangAnalyzer("dynamiclangtokenizer"))
 	registry.RegisterAnalyzer(AnalyzerDynamicLangQuery, dynamicLangAnalyzer("dynamiclangquerytokenizer"))
+}
+
+// newQueryAnalyzer returns the analyzer of the queries on texts written in some
+// languages.
+func newQueryAnalyzer(languages []string) (analysis.Analyzer, error) {
+	named, err := registry.NewCache().AnalyzerNamed(AnalyzerDynamicLangQuery)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	analyzer, ok := named.(*analysis.DefaultAnalyzer)
+	if !ok {
+		return nil, errors.Errorf("unexpected analyzer %T", named)
+	}
+	analyzer.CharFilters = []analysis.CharFilter{
+		&DetectLangAppendCharFilter{defaultLang: en.AnalyzerName, languages: languages},
+	}
+
+	return analyzer, nil
 }
 
 func dynamicLangTokenizer(dropStopWords bool) registry.TokenizerConstructor {

@@ -27,7 +27,11 @@ func mappingHash(m *mapping.IndexMappingImpl) (string, error) {
 
 // OpenOrCreate opens or creates a Bleve index at the given path.
 // If the mapping has changed since last open, the index is recreated.
-func OpenOrCreate(ctx context.Context, indexPath string) (*Index, error) {
+func OpenOrCreate(ctx context.Context, indexPath string, funcs ...OptionFunc) (*Index, error) {
+	if err := CheckLanguages(newOptions(funcs...).Languages...); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
 	stat, err := os.Stat(indexPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.WithStack(err)
@@ -90,7 +94,7 @@ func OpenOrCreate(ctx context.Context, indexPath string) (*Index, error) {
 					slog.WarnContext(ctx, "could not store mapping hash", slog.Any("error", err))
 				}
 
-				idx := NewIndex(bleveIdx)
+				idx := NewIndex(bleveIdx, funcs...)
 				idx.recreated = recreated
 				return idx, nil
 			}
@@ -102,7 +106,7 @@ func OpenOrCreate(ctx context.Context, indexPath string) (*Index, error) {
 		}
 	}
 
-	idx := NewIndex(bleveIdx)
+	idx := NewIndex(bleveIdx, funcs...)
 	idx.recreated = recreated
 
 	return idx, nil

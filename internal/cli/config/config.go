@@ -252,6 +252,10 @@ type FulltextIndexConfig struct {
 	Enabled bool    `yaml:"enabled"`
 	Path    string  `yaml:"path"`
 	Weight  float64 `yaml:"weight"`
+	// Languages are the ISO 639-1 codes of the languages the documents are
+	// written in. They settle the language of the queries too short for it to
+	// be detected; empty leaves the detection guess among all of them.
+	Languages []string `yaml:"languages"`
 }
 
 type VectorIndexConfig struct {

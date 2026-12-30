@@ -117,7 +117,10 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   requête en plusieurs langues, un mot vide de l'une est aussi ignoré dans les
   autres (« an », mot vide allemand, dans « une fois par an »), sauf s'il n'est
   vide qu'en anglais. Seules les requêtes changent, aucune réindexation n'est
-  nécessaire.
+  nécessaire. La langue d'une requête de deux ou trois mots est difficile à
+  reconnaître : « plan de charge » passe pour du norvégien, et « de » est alors
+  cherché. Indiquez les langues du corpus avec `bleve.WithLanguages("fr", "en")`,
+  ou `index.fulltext.languages` pour la CLI.
 
 ## Contraintes de dépendances
 
