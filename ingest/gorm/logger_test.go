@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ncruces/go-sqlite3"
+	gormlite "github.com/ncruces/go-sqlite3/gormlite"
 	"github.com/pkg/errors"
+	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
 
@@ -42,6 +45,52 @@ func TestQuietLoggerDropsCancellation(t *testing.T) {
 				func() (string, int64) { return "SELECT 1", 0 },
 				tc.Err,
 			)
+
+			if logged := buf.Len() > 0; logged != tc.Expected {
+				t.Errorf("logged = %v, expected %v (output: %q)", logged, tc.Expected, buf.String())
+			}
+		})
+	}
+}
+
+// A query stopped halfway by SQLite is logged unless its context was cancelled:
+// one that outran its deadline is stopped in the same way.
+func TestQuietLoggerInterruptedQuery(t *testing.T) {
+	const endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+
+	testCases := []struct {
+		Name     string
+		Stop     func(ctx context.Context) (context.Context, context.CancelFunc)
+		Expected bool
+	}{
+		{"cancelled", func(ctx context.Context) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(ctx)
+			time.AfterFunc(50*time.Millisecond, cancel)
+			return ctx, cancel
+		}, false},
+		{"deadline exceeded", func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, 50*time.Millisecond)
+		}, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.Name, func(t *testing.T) {
+			var buf bytes.Buffer
+
+			db, err := gorm.Open(gormlite.Open("file::memory:"), &gorm.Config{Logger: quietLogger{
+				Interface: gormlogger.New(log.New(&buf, "", 0), gormlogger.Config{LogLevel: gormlogger.Error}),
+			}})
+			if err != nil {
+				t.Fatalf("%+v", errors.WithStack(err))
+			}
+
+			ctx, cancel := tc.Stop(context.Background())
+			defer cancel()
+
+			var count int64
+			if err := db.WithContext(ctx).Raw(endless).Scan(&count).Error; !errors.Is(err, sqlite3.INTERRUPT) {
+				t.Fatalf("expected an interrupted query, got %v", err)
+			}
 
 			if logged := buf.Len() > 0; logged != tc.Expected {
 				t.Errorf("logged = %v, expected %v (output: %q)", logged, tc.Expected, buf.String())

@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ncruces/go-sqlite3"
 	"github.com/pkg/errors"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -35,6 +36,9 @@ func newLogger() gormlogger.Interface {
 // succeeded, which reads like a failure. The cancellation is expected, and the
 // caller receives the error anyway: only the log line is dropped.
 //
+// SQLite reports a query stopped halfway as sqlite3.INTERRUPT, which says
+// nothing of the reason: the context tells.
+//
 // Deliberately narrow: context.DeadlineExceeded is left alone, since a query
 // that outran its deadline is a real symptom worth seeing.
 type quietLogger struct {
@@ -50,6 +54,10 @@ func (l quietLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
 // Trace implements gormlogger.Interface.
 func (l quietLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	if errors.Is(err, context.Canceled) {
+		return
+	}
+
+	if errors.Is(err, sqlite3.INTERRUPT) && errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 
