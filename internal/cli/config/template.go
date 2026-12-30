@@ -26,6 +26,10 @@ index:
     enabled: true
     path: data/index.bleve
     weight: 1.0
+    # Languages of the documents (ISO 639-1 codes). The language of a query of a
+    # few words is hard to tell: it is then chosen among these, so that its stop
+    # words ("de", "la") are ignored. Not needed when they are all in English.
+    # languages: [fr, en]
   # Vector (semantic) index. "auto" enables it when llm.embeddings is
   # configured; results of both indexes are fused by weighted RRF. (local driver)
   vector:

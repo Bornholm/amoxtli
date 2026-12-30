@@ -83,6 +83,46 @@ func TestDetectTies(t *testing.T) {
 	}
 }
 
+func TestDetectAllAmong(t *testing.T) {
+	for _, tc := range []struct {
+		text      string
+		languages []string
+		want      []string
+	}{
+		{"plan de charge", nil, []string{"nn"}},
+		{"plan de charge", []string{"fr", "en"}, []string{"fr"}},
+		{"liste des élus", []string{"fr", "en"}, []string{"fr"}},
+		{"délai de préavis", []string{"fr", "en"}, []string{"fr"}},
+		{"plan de charge", []string{"fr"}, []string{"fr"}},
+		{"terms of service", []string{"fr", "en"}, []string{"en"}},
+		// Equally likely, among others or not.
+		{"Who assembles the authors' contributions?", []string{"de", "en", "fr"}, []string{"en", "fr"}},
+		{"Who assembles the authors' contributions?", []string{"de", "fr"}, []string{"fr"}},
+		// Decidable: the languages are not needed.
+		{englishText, []string{"fr"}, []string{"en"}},
+		{englishText + "\n\n" + frenchText, []string{"de"}, []string{"fr", "en"}},
+		// Not in the script of these languages, or not known.
+		{"план", []string{"fr", "en"}, DetectAll("план", 0)},
+		{"plan de charge", []string{"xx"}, []string{"nn"}},
+		{"", []string{"fr"}, nil},
+	} {
+		for range 20 {
+			if got := DetectAllAmong(tc.text, 0, tc.languages); !slices.Equal(got, tc.want) {
+				t.Errorf("DetectAllAmong(%.40q, %v) = %v, want %v", tc.text, tc.languages, got, tc.want)
+				break
+			}
+		}
+	}
+}
+
+func TestKnown(t *testing.T) {
+	for code, want := range map[string]bool{"fr": true, "en": true, "": false, "fra": false, "xx": false} {
+		if got := Known(code); got != want {
+			t.Errorf("Known(%q) = %v", code, got)
+		}
+	}
+}
+
 func TestDetectAll(t *testing.T) {
 	t.Run("MixedText", func(t *testing.T) {
 		langs := DetectAll(frenchText+"\n\n"+englishText, 0)

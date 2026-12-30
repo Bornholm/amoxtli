@@ -63,6 +63,10 @@ func Detect(text string) (string, bool) {
 // of none. Languages that are equally likely are all returned: nothing tells
 // which one to leave out.
 func DetectAll(text string, max int) []string {
+	return detectAll(text, max, nil)
+}
+
+func detectAll(text string, max int, among map[whatlanggo.Lang]bool) []string {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
@@ -73,7 +77,10 @@ func DetectAll(text string, max int) []string {
 
 	weighted := detectBySegment(text)
 	if len(weighted) == 0 {
-		langs, _ := bestGuess(text)
+		langs := likeliest(text, among)
+		if len(langs) == 0 {
+			langs, _ = bestGuess(text)
+		}
 		return langs[:min(max, len(langs))]
 	}
 
@@ -89,6 +96,32 @@ func DetectAll(text string, max int) []string {
 	return langs
 }
 
+// DetectAllAmong is DetectAll for a text known to be written in some languages:
+// when no paragraph is decidable, the best guess is one of them. The guess is
+// free when none of them is written in the script of the text.
+func DetectAllAmong(text string, max int, languages []string) []string {
+	among := map[whatlanggo.Lang]bool{}
+	for l := range whatlanggo.Langs {
+		if slices.Contains(languages, l.Iso6391()) {
+			among[l] = true
+		}
+	}
+
+	return detectAll(text, max, among)
+}
+
+// Known reports whether code is the ISO 639-1 code of a language that can be
+// detected.
+func Known(code string) bool {
+	for l := range whatlanggo.Langs {
+		if code != "" && l.Iso6391() == code {
+			return true
+		}
+	}
+
+	return false
+}
+
 // bestGuess returns the most likely language of a text, and whether the
 // detection is reliable. Several languages can be equally likely, in which case
 // whatlanggo returns any of them, not always the same: they are all returned,
@@ -101,26 +134,45 @@ func bestGuess(text string) ([]string, bool) {
 		return []string{info.Lang.Iso6391()}, info.IsReliable()
 	}
 
-	tied := map[whatlanggo.Lang]bool{info.Lang: true}
-	codes := []string{info.Lang.Iso6391()}
-	for {
-		next := whatlanggo.DetectLangWithOptions(text, whatlanggo.Options{Blacklist: tied})
+	return likeliest(text, whatlanggo.Langs), false
+}
+
+// likeliest returns the most likely of some languages, or several when they are
+// equally likely, and none when the text is not in the script of any.
+func likeliest[T any](text string, among map[whatlanggo.Lang]T) []string {
+	left := make(map[whatlanggo.Lang]bool, len(among))
+	for l := range among {
+		left[l] = true
+	}
+
+	var (
+		first whatlanggo.Lang
+		codes []string
+	)
+	for len(left) > 0 {
+		next := whatlanggo.DetectLangWithOptions(text, whatlanggo.Options{Whitelist: left})
 		if next < 0 {
 			break
 		}
 
-		pair := map[whatlanggo.Lang]bool{info.Lang: true, next: true}
-		if whatlanggo.DetectWithOptions(text, whatlanggo.Options{Whitelist: pair}).Confidence > 0 {
-			break
+		if len(codes) == 0 {
+			first = next
+		} else {
+			// Two languages that both share next to nothing with the text count
+			// as equally likely too.
+			pair := map[whatlanggo.Lang]bool{first: true, next: true}
+			if whatlanggo.DetectWithOptions(text, whatlanggo.Options{Whitelist: pair}).Confidence > 0 {
+				break
+			}
 		}
 
-		tied[next] = true
+		delete(left, next)
 		codes = append(codes, next.Iso6391())
 	}
 
 	slices.Sort(codes)
 
-	return codes, false
+	return codes
 }
 
 // weightedLang is a language and the number of bytes of text attributed to it.

@@ -21,6 +21,8 @@ type Index struct {
 	// index is empty: whoever owns the corpus must reindex it, and without
 	// this signal the loss is silent — searches simply return nothing.
 	recreated bool
+	// languages of the indexed texts, see WithLanguages.
+	languages []string
 }
 
 // DeleteByID implements index.Index.
@@ -209,9 +211,11 @@ func (i *Index) getIndexableResource(ctx context.Context, section model.Section)
 func (i *Index) Search(ctx context.Context, query string, opts index.SearchOptions) ([]*index.SearchResult, error) {
 	queries := []bleveQuery.Query{}
 
-	matchQuery := bleve.NewMatchQuery(query)
-	matchQuery.Analyzer = AnalyzerDynamicLangQuery
-	queries = append(queries, matchQuery)
+	contentQuery, err := i.contentQuery(query)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	queries = append(queries, contentQuery)
 
 	if len(opts.Collections) > 0 {
 		collectionQueries := make([]bleveQuery.Query, 0)
@@ -268,6 +272,34 @@ func (i *Index) Search(ctx context.Context, query string, opts index.SearchOptio
 	return index.AggregateHits(hits, maxResults)
 }
 
+// contentQuery matches the texts holding a word of the query.
+func (i *Index) contentQuery(query string) (bleveQuery.Query, error) {
+	if len(i.languages) == 0 {
+		matchQuery := bleve.NewMatchQuery(query)
+		matchQuery.Analyzer = AnalyzerDynamicLangQuery
+		return matchQuery, nil
+	}
+
+	// A match query only takes an analyzer by its name in the mapping, which is
+	// stored with the index. This is what it makes of the terms.
+	analyzer, err := newQueryAnalyzer(i.languages)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	tokens := analyzer.Analyze([]byte(query))
+	if len(tokens) == 0 {
+		return bleve.NewMatchNoneQuery(), nil
+	}
+
+	terms := make([]bleveQuery.Query, len(tokens))
+	for i, token := range tokens {
+		terms[i] = bleve.NewTermQuery(string(token.Term))
+	}
+
+	return bleve.NewDisjunctionQuery(terms...), nil
+}
+
 // maxHitsPerResult bounds the section hits read per requested source.
 const maxHitsPerResult = 64
 
@@ -276,9 +308,10 @@ func (i *Index) Close() error {
 	return i.index.Close()
 }
 
-func NewIndex(index bleve.Index) *Index {
+func NewIndex(index bleve.Index, funcs ...OptionFunc) *Index {
 	return &Index{
-		index: index,
+		index:     index,
+		languages: newOptions(funcs...).Languages,
 	}
 }
 

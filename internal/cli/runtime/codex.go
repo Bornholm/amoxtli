@@ -351,7 +351,7 @@ func (rt *Runtime) openLocalIndexers(ctx context.Context, ws *workspace.Workspac
 	var indexers []amoxtli.Indexer
 
 	if cfg.Index.Fulltext.Enabled {
-		idx, err := bleveIndex.OpenOrCreate(ctx, ws.Resolve(cfg.Index.Fulltext.Path))
+		idx, err := bleveIndex.OpenOrCreate(ctx, ws.Resolve(cfg.Index.Fulltext.Path), bleveIndex.WithLanguages(cfg.Index.Fulltext.Languages...))
 		if err != nil {
 			return nil, errors.Wrap(err, "could not open full-text index")
 		}
