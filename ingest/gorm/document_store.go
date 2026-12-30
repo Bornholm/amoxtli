@@ -76,7 +76,7 @@ func (s *Store) ListDocumentDigests(ctx context.Context, sourcePrefix string, pa
 		if sourcePrefix != "" {
 			q = q.Where("source LIKE ?", sourcePrefix+"%")
 		}
-		return q.Offset(page * pageSize).Limit(pageSize).Scan(&rows).Error
+		return q.Order("source").Offset(page * pageSize).Limit(pageSize).Scan(&rows).Error
 	}, sqlite3.LOCKED, sqlite3.BUSY)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -613,7 +613,16 @@ func (s *Store) QueryDocuments(ctx context.Context, opts ingest.QueryDocumentsOp
 			return errors.WithStack(err)
 		}
 
-		query := db.Limit(limit).Offset(page * limit)
+		order := "source"
+		if opts.SortBy != nil || opts.SortOrder != nil {
+			order = documentOrder(opts)
+		}
+
+		query := db.Order(order).Limit(limit).Offset(page * limit)
+
+		if opts.AfterSource != nil {
+			query = query.Where("source > ?", *opts.AfterSource)
+		}
 
 		if !opts.HeaderOnly {
 			query = query.Preload(clause.Associations)
@@ -809,17 +818,11 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 			return errors.WithStack(err)
 		}
 
-		// Build ORDER BY from whitelist to prevent SQL injection
-		sortColumn := "created_at"
-		if opts.SortBy != nil && *opts.SortBy == "source" {
-			sortColumn = "source"
-		}
-		sortDir := "DESC"
-		if opts.SortOrder != nil && strings.ToLower(*opts.SortOrder) == "asc" {
-			sortDir = "ASC"
+		if opts.AfterSource != nil {
+			query = query.Where("source > ?", *opts.AfterSource)
 		}
 
-		query = query.Limit(limit).Offset(page * limit).Order(sortColumn + " " + sortDir)
+		query = query.Limit(limit).Offset(page * limit).Order(documentOrder(opts))
 
 		if !opts.HeaderOnly {
 			query = query.Preload(clause.Associations)
@@ -847,6 +850,26 @@ func (s *Store) QueryDocumentsByCollectionID(ctx context.Context, collectionID m
 	}
 
 	return wrappedDocuments, total, nil
+}
+
+// documentOrder returns the ORDER BY of opts, built from known columns only to
+// prevent SQL injection.
+func documentOrder(opts ingest.QueryDocumentsOptions) string {
+	if opts.AfterSource != nil {
+		return "source"
+	}
+
+	direction := "DESC"
+	if opts.SortOrder != nil && strings.ToLower(*opts.SortOrder) == "asc" {
+		direction = "ASC"
+	}
+
+	if opts.SortBy != nil && *opts.SortBy == "source" {
+		return "source " + direction
+	}
+
+	// Documents saved together may share their date.
+	return "created_at " + direction + ", source"
 }
 
 // UpdateDocumentMetadata implements ingest.DocumentUpdater.

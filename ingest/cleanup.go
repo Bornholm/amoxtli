@@ -247,45 +247,23 @@ func (h *CleanupHandler) listReferencedBlobs(ctx context.Context, lister BlobRef
 func (h *CleanupHandler) scanReferencedBlobs(ctx context.Context) (map[blob.Hash]struct{}, error) {
 	referenced := map[blob.Hash]struct{}{}
 
-	page := 0
-	limit := 50
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, errors.WithStack(err)
-		}
-
-		documents, _, err := h.store.QueryDocuments(ctx, QueryDocumentsOptions{
-			Page:       &page,
-			Limit:      &limit,
-			HeaderOnly: true,
-		})
+	err := WalkDocuments(ctx, h.store, nil, func(doc model.PersistedDocument) error {
+		content, err := doc.Content()
 		if err != nil {
-			return nil, errors.WithStack(err)
+			return errors.WithStack(err)
 		}
 
-		if len(documents) == 0 {
-			return referenced, nil
+		for _, hash := range blob.ScanHashes(content) {
+			referenced[hash] = struct{}{}
 		}
 
-		for _, header := range documents {
-			document, err := h.store.GetDocumentByID(ctx, header.ID())
-			if err != nil {
-				return nil, errors.WithStack(err)
-			}
-
-			content, err := document.Content()
-			if err != nil {
-				return nil, errors.WithStack(err)
-			}
-
-			for _, hash := range blob.ScanHashes(content) {
-				referenced[hash] = struct{}{}
-			}
-		}
-
-		page++
+		return nil
+	})
+	if err != nil {
+		return nil, errors.WithStack(err)
 	}
+
+	return referenced, nil
 }
 
 func (h *CleanupHandler) cleanupOrphanedDocuments(ctx context.Context, tsk *CleanupTask) error {

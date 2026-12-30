@@ -365,41 +365,23 @@ func appendUnique(seen map[string]struct{}, sources []string, s string) []string
 	return append(sources, s)
 }
 
-// eachDocument iterates every document matching the filter, page by page.
+// eachDocument iterates every document matching the filter.
 func eachDocument(ctx context.Context, rt *runtime.Runtime, collection string, orphaned bool, sourceLike string, fn func(model.PersistedDocument)) error {
-	const pageSize = 200
-
-	var collID model.CollectionID
+	var collections []model.CollectionID
 	if collection != "" {
 		id, err := rt.ResolveCollection(ctx, collection, false)
 		if err != nil {
 			return err
 		}
-		collID = id
+		collections = append(collections, id)
 	}
 
-	for page := 1; ; page++ {
-		query := queryOptions(page, pageSize, orphaned, sourceLike, "", "", true)
+	query := queryOptions(0, 0, orphaned, sourceLike, "", "", true)
 
-		var (
-			docs []model.PersistedDocument
-			err  error
-		)
-		if collection != "" {
-			docs, _, err = rt.Store.QueryDocumentsByCollectionID(ctx, collID, query)
-		} else {
-			docs, _, err = rt.Store.QueryDocuments(ctx, query)
-		}
-		if err != nil {
-			return errors.WithStack(err)
-		}
+	err := ingest.WalkDocumentHeaders(ctx, rt.Store, collections, query, func(doc model.PersistedDocument) error {
+		fn(doc)
+		return nil
+	})
 
-		for _, doc := range docs {
-			fn(doc)
-		}
-
-		if len(docs) < pageSize {
-			return nil
-		}
-	}
+	return errors.WithStack(err)
 }

@@ -17,7 +17,8 @@ type DocumentDigest struct {
 // Store persists documents, sections and collections backing the ingestion pipeline.
 type Store interface {
 	// ListDocumentDigests returns (Source, ETag) pairs for documents whose source URL
-	// starts with sourcePrefix. Results are paginated; pageSize=0 defaults to 500.
+	// starts with sourcePrefix, in the order of the sources. Results are paginated;
+	// pageSize=0 defaults to 500.
 	ListDocumentDigests(ctx context.Context, sourcePrefix string, page int, pageSize int) ([]DocumentDigest, error)
 
 	// GetDocumentByID returns a document with the tree of its sections. So do the
@@ -26,6 +27,11 @@ type Store interface {
 	SaveDocuments(ctx context.Context, documents ...model.Document) error
 	DeleteDocumentBySource(ctx context.Context, source *url.URL) error
 	DeleteDocumentByID(ctx context.Context, ids ...model.DocumentID) error
+
+	// QueryDocuments returns a page of the documents, in the order of their sources
+	// unless opts asks for another.
+	// Pages numbered with Page shift when documents are added or removed: read all
+	// the documents with WalkDocuments or WalkDocumentHeaders.
 	QueryDocuments(ctx context.Context, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error)
 
 	// QueryDocumentsByCollectionID retrieves all documents belonging to a specific collection.
@@ -63,6 +69,12 @@ type QueryDocumentsOptions struct {
 	Page  *int
 	Limit *int
 
+	// AfterSource reads the documents page by page without an offset: only those
+	// whose source comes after this one, in the order of the sources, whatever
+	// SortBy and SortOrder. The source is what a document keeps when it is saved
+	// again; its ID and its dates change.
+	AfterSource *string
+
 	// Do not retrieve associations
 	HeaderOnly bool
 
@@ -78,7 +90,8 @@ type QueryDocumentsOptions struct {
 	// Documents matching the given source pattern (LIKE %pattern%)
 	SourcePattern *string
 
-	// Column to sort by: "source" or "created_at" (default)
+	// Column to sort by: "source" or "created_at" (default). QueryDocuments sorts
+	// by ascending source when neither this nor SortOrder is given.
 	SortBy *string
 
 	// Sort direction: "asc" or "desc" (default)

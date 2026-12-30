@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"database/sql"
 	"encoding/gob"
 	"encoding/json"
 	"io"
@@ -12,7 +13,10 @@ import (
 	"github.com/bornholm/amoxtli/backup"
 	"github.com/bornholm/amoxtli/ingest"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/ncruces/go-sqlite3"
 	"github.com/pkg/errors"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func init() {
@@ -30,65 +34,123 @@ func (s *Store) GenerateSnapshot(ctx context.Context) (io.ReadCloser, error) {
 
 		encoder := gob.NewEncoder(w)
 
-		page := 0
-		limit := 100
-		for {
-			documents, _, err := s.QueryDocuments(ctx, ingest.QueryDocumentsOptions{
-				Page:       &page,
-				Limit:      &limit,
-				HeaderOnly: true,
-			})
+		if err := s.walkSnapshottedDocuments(ctx, func(d *wrappedDocument) error {
+			content, err := d.Content()
 			if err != nil {
-				w.CloseWithError(errors.WithStack(err))
-				return
+				return errors.WithStack(err)
 			}
 
-			if len(documents) == 0 {
-				break
-			}
-
-			for _, d := range documents {
-				d, err := s.GetDocumentByID(ctx, d.ID())
-				if err != nil {
-					w.CloseWithError(errors.WithStack(err))
-					return
-				}
-
-				content, err := d.Content()
-				if err != nil {
-					w.CloseWithError(errors.WithStack(err))
-					return
-				}
-
-				var metadata []byte
-				if m := model.Metadata(d); len(m) > 0 {
-					if metadata, err = json.Marshal(m); err != nil {
-						w.CloseWithError(errors.WithStack(err))
-						return
-					}
-				}
-
-				err = encoder.Encode(SnapshottedDocument{
-					ID:          string(d.ID()),
-					Source:      d.Source().String(),
-					ETag:        d.ETag(),
-					Content:     content,
-					Collections: toSnapshottedCollections(d.Collections()),
-					Sections:    toSnapshottedSections(d.Sections()),
-					Metadata:    metadata,
-				})
-				if err != nil {
-					w.CloseWithError(errors.WithStack(err))
-					return
+			var metadata []byte
+			if m := model.Metadata(d); len(m) > 0 {
+				if metadata, err = json.Marshal(m); err != nil {
+					return errors.WithStack(err)
 				}
 			}
 
-			page++
+			return errors.WithStack(encoder.Encode(SnapshottedDocument{
+				ID:          string(d.ID()),
+				Source:      d.Source().String(),
+				ETag:        d.ETag(),
+				Content:     content,
+				Collections: toSnapshottedCollections(d.Collections()),
+				Sections:    toSnapshottedSections(d.Sections()),
+				Metadata:    metadata,
+			}))
+		}); err != nil {
+			w.CloseWithError(errors.WithStack(err))
+			return
 		}
-
 	}()
 
 	return io.NopCloser(r), nil
+}
+
+// snapshotPageSize is the number of sources read per query.
+const snapshotPageSize = 500
+
+// walkSnapshottedDocuments calls fn on every document, by source. One stored
+// during the whole walk is never missed, even when it is saved again meanwhile:
+// its ID changes then, but not its source.
+//
+// The sources are read as they are stored. Those of ingest.WalkDocuments have
+// been through url.Parse, and a backup must not rely on both being equal.
+func (s *Store) walkSnapshottedDocuments(ctx context.Context, fn func(d *wrappedDocument) error) error {
+	var after *string
+
+	for {
+		var sources []string
+
+		err := s.withRetry(ctx, false, func(ctx context.Context, db *gorm.DB) error {
+			query := db.Model(&Document{}).Order("source").Limit(snapshotPageSize)
+			if after != nil {
+				query = query.Where("source > ?", *after)
+			}
+
+			return query.Pluck("source", &sources).Error
+		}, sqlite3.LOCKED, sqlite3.BUSY)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		if len(sources) == 0 {
+			return nil
+		}
+
+		for _, source := range sources {
+			if err := ctx.Err(); err != nil {
+				return errors.WithStack(err)
+			}
+
+			document, err := s.readWholeDocument(ctx, source)
+			if errors.Is(err, ingest.ErrNotFound) {
+				// Deleted meanwhile.
+				continue
+			}
+			if err != nil {
+				return errors.Wrapf(err, "document %q", source)
+			}
+
+			if err := fn(document); err != nil {
+				return errors.Wrapf(err, "document %q", source)
+			}
+		}
+
+		after = &sources[len(sources)-1]
+	}
+}
+
+// readWholeDocument reads a document, its sections and its collections as they
+// are at one point in time. They take several queries: without a transaction, a
+// document saved again between two of them would come without its sections.
+func (s *Store) readWholeDocument(ctx context.Context, source string) (*wrappedDocument, error) {
+	var document Document
+
+	err := s.withRetry(ctx, false, func(ctx context.Context, db *gorm.DB) error {
+		opts := &sql.TxOptions{ReadOnly: true}
+		if db.Name() == "postgres" {
+			// By default, each query sees what was committed before it. A
+			// transaction of SQLite always reads the same state.
+			opts.Isolation = sql.LevelRepeatableRead
+		}
+
+		document = Document{}
+
+		return db.Transaction(func(tx *gorm.DB) error {
+			err := tx.Preload(clause.Associations).First(&document, "source = ?", source).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.WithStack(ingest.ErrNotFound)
+			}
+
+			return errors.WithStack(err)
+		}, opts)
+	}, sqlite3.LOCKED, sqlite3.BUSY)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	document.nestSections()
+
+	return &wrappedDocument{&document}, nil
 }
 
 // RestoreSnapshot implements backup.Snapshotable.

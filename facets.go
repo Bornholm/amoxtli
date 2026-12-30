@@ -39,7 +39,8 @@ type FacetKey struct {
 	Count int
 }
 
-// facetPageSize is the number of document headers read per store query.
+// facetPageSize is the number of document headers read per store query to filter
+// a listing.
 const facetPageSize = 500
 
 // Facets returns the distinct values of a metadata key and the number of
@@ -167,56 +168,15 @@ func (c *Codex) eachDocumentMetadata(ctx context.Context, opts FacetOptions, fn 
 		return errors.WithStack(err)
 	}
 
-	seen := map[model.DocumentID]bool{}
-
-	visit := func(query func(page, limit int) ([]model.PersistedDocument, error)) error {
-		for page := 0; ; page++ {
-			if err := ctx.Err(); err != nil {
-				return errors.WithStack(err)
-			}
-
-			documents, err := query(page, facetPageSize)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-
-			for _, d := range documents {
-				if seen[d.ID()] {
-					continue
-				}
-				seen[d.ID()] = true
-
-				metadata := model.Metadata(d)
-				if !opts.Filter.Matches(metadata) {
-					continue
-				}
-				fn(metadata)
-			}
-
-			if len(documents) < facetPageSize {
-				return nil
-			}
+	err := ingest.WalkDocumentHeaders(ctx, c.store, opts.Collections, ingest.QueryDocumentsOptions{}, func(doc model.PersistedDocument) error {
+		if metadata := model.Metadata(doc); opts.Filter.Matches(metadata) {
+			fn(metadata)
 		}
-	}
 
-	if len(opts.Collections) == 0 {
-		return visit(func(page, limit int) ([]model.PersistedDocument, error) {
-			documents, _, err := c.store.QueryDocuments(ctx, ingest.QueryDocumentsOptions{Page: &page, Limit: &limit, HeaderOnly: true})
-			return documents, errors.WithStack(err)
-		})
-	}
+		return nil
+	})
 
-	for _, collectionID := range opts.Collections {
-		err := visit(func(page, limit int) ([]model.PersistedDocument, error) {
-			documents, _, err := c.store.QueryDocumentsByCollectionID(ctx, collectionID, ingest.QueryDocumentsOptions{Page: &page, Limit: &limit, HeaderOnly: true})
-			return documents, errors.WithStack(err)
-		})
-		if err != nil {
-			return errors.WithStack(err)
-		}
-	}
-
-	return nil
+	return errors.WithStack(err)
 }
 
 // facetID keys a facet value by kind and content, so that 3 and "3" stay two
