@@ -358,7 +358,7 @@ indexé, directement utilisables comme clés de `--filter` :
 ```bash
 amoxtli sync --base-dir . ./docs
 amoxtli search "authentification" --filter dirname=/docs/guides --filter extension=md
-amoxtli doc list --filter indexed_at'<'2026-01-01T00:00:00Z   # documents jamais rafraîchis depuis
+amoxtli search "authentification" --filter indexed_at'<'2026-01-01T00:00:00Z   # documents jamais rafraîchis depuis
 ```
 
 - Les dates sont stockées au format canonique (RFC 3339, UTC, précision
