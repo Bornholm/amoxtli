@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/blevesearch/bleve/v2"
@@ -213,6 +214,29 @@ func TestSearchWithLanguages(t *testing.T) {
 	if want, got := search(query), search(query, WithLanguages("fr", "en")); len(want) == 0 || !maps.Equal(got, want) {
 		t.Errorf("results of %q = %v, want %v", query, got, want)
 	}
+}
+
+// The searches share the analyzer of the queries. Only the race detector sees
+// the failure.
+func TestSearchWithLanguagesConcurrently(t *testing.T) {
+	memIndex, err := bleve.NewMemOnly(IndexMapping())
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	defer memIndex.Close()
+	idx := NewIndex(memIndex, WithLanguages("fr", "en"))
+
+	var wg sync.WaitGroup
+	for range 8 {
+		for _, query := range []string{"plan de charge", "roof of the barn", "liste des élus"} {
+			wg.Go(func() {
+				if _, err := idx.Search(t.Context(), query, index.SearchOptions{}); err != nil {
+					t.Errorf("%+v", errors.WithStack(err))
+				}
+			})
+		}
+	}
+	wg.Wait()
 }
 
 func TestOpenOrCreateRefusesUnknownLanguages(t *testing.T) {
