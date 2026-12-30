@@ -20,6 +20,8 @@ type Store interface {
 	// starts with sourcePrefix. Results are paginated; pageSize=0 defaults to 500.
 	ListDocumentDigests(ctx context.Context, sourcePrefix string, page int, pageSize int) ([]DocumentDigest, error)
 
+	// GetDocumentByID returns a document with the tree of its sections. So do the
+	// queries below, unless they are asked for the headers only.
 	GetDocumentByID(ctx context.Context, id model.DocumentID) (model.PersistedDocument, error)
 	SaveDocuments(ctx context.Context, documents ...model.Document) error
 	DeleteDocumentBySource(ctx context.Context, source *url.URL) error
@@ -29,6 +31,8 @@ type Store interface {
 	// QueryDocumentsByCollectionID retrieves all documents belonging to a specific collection.
 	QueryDocumentsByCollectionID(ctx context.Context, collectionID model.CollectionID, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error)
 
+	// GetSectionByID and GetSectionsByIDs return the sections with their direct
+	// subsections only: use GetDocumentByID for the whole tree.
 	GetSectionByID(ctx context.Context, id model.SectionID) (model.Section, error)
 	GetSectionsByIDs(ctx context.Context, ids []model.SectionID) (map[model.SectionID]model.Section, error)
 	SectionExists(ctx context.Context, id model.SectionID) (bool, error)
