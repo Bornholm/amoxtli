@@ -2,9 +2,12 @@ package gorm
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +74,14 @@ func TestStorePostgres(t *testing.T) {
 	}
 
 	testStoreConformance(t, ctx, store)
+
+	target, err := NewSQLiteStore(filepath.Join(t.TempDir(), "store.sqlite"))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	defer target.Close()
+
+	testSectionTree(t, ctx, store, target)
 }
 
 func testStoreConformance(t *testing.T, ctx context.Context, store *Store) {
@@ -190,6 +201,124 @@ func testStoreConformance(t *testing.T, ctx context.Context, store *Store) {
 	if _, err := store.GetDocumentByID(ctx, doc.ID()); !errors.Is(err, ingest.ErrNotFound) {
 		t.Errorf("expected ingest.ErrNotFound after deletion, got %v", err)
 	}
+}
+
+const nestedTestDocument = `# Works
+
+introduction
+
+## Roof
+
+slate
+
+### Ridge
+
+zinc
+
+### Gutter
+
+copper
+
+## Cellar
+
+lime
+`
+
+// Whatever reads a whole document gets the sections it was saved with: indexes
+// and snapshots are made from it.
+func testSectionTree(t *testing.T, ctx context.Context, store, target *Store) {
+	coll, err := store.CreateCollection(ctx, "nested")
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	doc, err := markdown.Parse([]byte(nestedTestDocument))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	source, _ := url.Parse("https://example.net/nested.md")
+	doc.SetSource(source)
+	doc.AddCollection(coll)
+	if err := store.SaveDocuments(ctx, doc); err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+
+	want := describeSections(t, doc)
+	if len(want) != 5 || !strings.Contains(want[2], "zinc") || !strings.HasPrefix(want[2], "3 ") {
+		t.Fatalf("unexpected sections: %q", want)
+	}
+
+	read := map[string]func() (model.Document, error){
+		"by identifier": func() (model.Document, error) { return store.GetDocumentByID(ctx, doc.ID()) },
+		"by source": func() (model.Document, error) {
+			documents, _, err := store.QueryDocuments(ctx, ingest.QueryDocumentsOptions{MatchingSource: source})
+			if err != nil || len(documents) != 1 {
+				return nil, errors.Errorf("%d documents: %v", len(documents), err)
+			}
+			return documents[0], nil
+		},
+		"by collection": func() (model.Document, error) {
+			documents, _, err := store.QueryDocumentsByCollectionID(ctx, coll.ID(), ingest.QueryDocumentsOptions{})
+			if err != nil || len(documents) != 1 {
+				return nil, errors.Errorf("%d documents: %v", len(documents), err)
+			}
+			return documents[0], nil
+		},
+		"from a snapshot": func() (model.Document, error) {
+			snapshot, err := store.GenerateSnapshot(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer snapshot.Close()
+			if err := target.RestoreSnapshot(ctx, snapshot); err != nil {
+				return nil, err
+			}
+			return target.GetDocumentByID(ctx, doc.ID())
+		},
+	}
+	for name, fn := range read {
+		got, err := fn()
+		if err != nil {
+			t.Fatalf("%s: %+v", name, err)
+		}
+		if sections := describeSections(t, got); !slices.Equal(sections, want) {
+			t.Errorf("%s: expected\n%s\ngot\n%s", name, strings.Join(want, "\n"), strings.Join(sections, "\n"))
+		}
+	}
+}
+
+// The blanks around a section are left out: the parsed content keeps a final
+// newline that the stored one loses.
+func describeSections(t *testing.T, doc model.Document) []string {
+	t.Helper()
+
+	var described []string
+	var describe func(parent model.SectionID, sections []model.Section)
+	describe = func(parent model.SectionID, sections []model.Section) {
+		for _, s := range sections {
+			content, err := s.Content()
+			if err != nil {
+				t.Fatalf("%+v", errors.WithStack(err))
+			}
+			described = append(described, fmt.Sprintf("%d %s in %q, branch %v, [%d:%d] %q", s.Level(), s.ID(), parent, s.Branch(), s.Start(), s.End(), strings.TrimSpace(string(content))))
+			describe(s.ID(), s.Sections())
+		}
+	}
+	describe("", doc.Sections())
+	return described
+}
+
+func TestSectionTree(t *testing.T) {
+	stores := make([]*Store, 2)
+	for i := range stores {
+		store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "store.sqlite"))
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		defer store.Close()
+		stores[i] = store
+	}
+
+	testSectionTree(t, context.Background(), stores[0], stores[1])
 }
 
 func startPostgresContainer(t *testing.T, ctx context.Context) string {

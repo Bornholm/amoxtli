@@ -102,6 +102,7 @@ func fromSection(d *Document, s model.Section) *Section {
 		Document:   d,
 		DocumentID: d.ID,
 		Branch:     &branch,
+		Level:      s.Level(),
 		Sections:   make([]*Section, 0, len(s.Sections())),
 		Start:      s.Start(),
 		End:        s.End(),

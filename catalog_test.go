@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,6 +174,51 @@ func TestCodexSetDocumentCollections(t *testing.T) {
 	}
 	if sources := searchSources(t, codex, WithSearchCollections(otherID)); len(sources) != 1 {
 		t.Errorf("document not found in its new collection: %v", sources)
+	}
+}
+
+// Moving a document must not lose its subsections in the indexes.
+func TestCodexSetDocumentCollectionsKeepsSubsections(t *testing.T) {
+	ctx := context.Background()
+	codex, collID := newBleveCodex(t)
+
+	otherID, err := codex.CreateCollection(ctx, "other")
+	if err != nil {
+		t.Fatalf("CreateCollection: %+v", errors.WithStack(err))
+	}
+
+	source, _ := url.Parse("https://example.net/works.md")
+	if err := codex.IndexFileSync(ctx, collID, "works.md", strings.NewReader("# Travaux\n\nintroduction\n\n## Toiture\n\nardoise\n\n### Faîtage\n\nzinc\n"), WithIndexFileSource(source)); err != nil {
+		t.Fatalf("IndexFileSync: %+v", errors.WithStack(err))
+	}
+
+	sections := func(collection model.CollectionID) []model.SectionID {
+		t.Helper()
+		results, err := codex.Search(ctx, "zinc", WithSearchCollections(collection))
+		if err != nil {
+			t.Fatalf("Search: %+v", errors.WithStack(err))
+		}
+		if len(results) != 1 {
+			t.Fatalf("expected 1 result, got %d", len(results))
+		}
+		return results[0].Sections
+	}
+
+	before := sections(collID)
+	section, err := codex.store.GetSectionByID(ctx, before[0])
+	if err != nil {
+		t.Fatalf("GetSectionByID: %+v", errors.WithStack(err))
+	}
+	if content, err := section.Content(); err != nil || !strings.HasPrefix(string(content), "### Faîtage") {
+		t.Fatalf("expected the subsection first, got %q (%v)", content, err)
+	}
+
+	if err := codex.SetDocumentCollections(ctx, documentIDBySource(t, codex, collID, source.String()), otherID); err != nil {
+		t.Fatalf("SetDocumentCollections: %+v", errors.WithStack(err))
+	}
+
+	if after := sections(otherID); !slices.Equal(after, before) {
+		t.Errorf("expected the sections %v, got %v", before, after)
 	}
 }
 
