@@ -34,7 +34,13 @@ func NewSQLiteStore(dsn string, funcs ...StoreOptionFunc) (*Store, error) {
 		pragmas = append(pragmas, "journal_mode(wal)", "synchronous(normal)")
 	}
 
-	db, err := gorm.Open(gormlite.Open(withPragmas(dsn, pragmas)), &gorm.Config{
+	// A transaction takes the write lock when it begins. Most read before they
+	// write, and SQLite refuses at once to turn a read into a write when another
+	// connection has written in between: busy_timeout does not apply then.
+	// Read-only transactions are not concerned.
+	dsn = withTxLock(withPragmas(dsn, pragmas), "immediate")
+
+	db, err := gorm.Open(gormlite.Open(dsn), &gorm.Config{
 		Logger: newLogger(),
 	})
 	if err != nil {
@@ -83,4 +89,13 @@ func withPragmas(dsn string, pragmas []string) string {
 		separator = "&"
 	}
 	return dsn + separator + strings.Join(values, "&")
+}
+
+// withTxLock sets how the transactions of a DSN returned by withPragmas begin,
+// unless it already tells.
+func withTxLock(dsn string, mode string) string {
+	if strings.Contains(dsn, "_txlock=") {
+		return dsn
+	}
+	return dsn + "&_txlock=" + mode
 }
