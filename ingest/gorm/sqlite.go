@@ -84,18 +84,24 @@ func withPragmas(dsn string, pragmas []string) string {
 	for _, p := range pragmas {
 		values = append(values, "_pragma="+url.QueryEscape(p))
 	}
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
-	}
-	return dsn + separator + strings.Join(values, "&")
+	return withQuery(dsn, strings.Join(values, "&"))
 }
 
-// withTxLock sets how the transactions of a DSN returned by withPragmas begin,
-// unless it already tells.
+// withTxLock sets how the transactions of a file: URI begin, unless it already
+// tells.
 func withTxLock(dsn string, mode string) string {
-	if strings.Contains(dsn, "_txlock=") {
+	_, query, _ := strings.Cut(dsn, "?")
+	// The driver reports a query that is not valid when it opens the database.
+	if values, err := url.ParseQuery(query); err != nil || values.Has("_txlock") {
 		return dsn
 	}
-	return dsn + "&_txlock=" + mode
+	return withQuery(dsn, "_txlock="+url.QueryEscape(mode))
+}
+
+// withQuery adds parameters, already encoded, to a file: URI.
+func withQuery(dsn string, query string) string {
+	if strings.Contains(dsn, "?") {
+		return dsn + "&" + query
+	}
+	return dsn + "?" + query
 }

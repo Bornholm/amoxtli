@@ -103,6 +103,9 @@ func TestWithTxLock(t *testing.T) {
 	for dsn, want := range map[string]string{
 		"file:a.db?_pragma=x":                  "file:a.db?_pragma=x&_txlock=immediate",
 		"file:a.db?_txlock=deferred&_pragma=x": "file:a.db?_txlock=deferred&_pragma=x",
+		"file:a.db":                            "file:a.db?_txlock=immediate",
+		"file:a_txlock=b.db?_pragma=x":         "file:a_txlock=b.db?_pragma=x&_txlock=immediate",
+		"file:a.db?my_txlock=x":                "file:a.db?my_txlock=x&_txlock=immediate",
 	} {
 		if got := withTxLock(dsn, "immediate"); got != want {
 			t.Errorf("expected %q, got %q", want, got)
