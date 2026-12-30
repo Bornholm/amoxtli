@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -259,6 +260,52 @@ func TestMCPSearch(t *testing.T) {
 	}
 	if got := code.Metadata["language"]; got != "go" {
 		t.Errorf("expected language=go metadata on the listed document, got %+v", code.Metadata)
+	}
+
+	// The filters select the documents to list, and the total follows.
+	for name, tc := range map[string]struct {
+		arguments map[string]any
+		total     int64
+		want      []string
+	}{
+		"present":           {map[string]any{"filters": []string{"type=code"}}, 1, []string{"/greeting.go"}},
+		"absent":            {map[string]any{"filters": []string{"!type"}}, 1, []string{"/go-intro"}},
+		"several":           {map[string]any{"filters": []string{"type=code", "language=php"}}, 0, nil},
+		"with a collection": {map[string]any{"filters": []string{"language=go"}, "collection": "default"}, 1, []string{"/greeting.go"}},
+		"with a source":     {map[string]any{"filters": []string{"type=code"}, "source_like": "intro"}, 0, nil},
+		"second page":       {map[string]any{"filters": []string{"!missing"}, "limit": 1, "page": 1}, 2, []string{"/greeting.go"}},
+	} {
+		t.Run("list "+name, func(t *testing.T) {
+			filtered, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_documents", Arguments: tc.arguments})
+			if err != nil {
+				t.Fatalf("call list_documents: %+v", err)
+			}
+			if filtered.IsError {
+				t.Fatalf("list_documents returned an error: %+v", filtered.Content)
+			}
+
+			var docs listDocumentsOutput
+			decodeStructured(t, filtered.StructuredContent, &docs)
+
+			var got []string
+			for _, doc := range docs.Documents {
+				got = append(got, strings.TrimPrefix(doc.Source, "mem://"))
+			}
+			if docs.Total != tc.total || !slices.Equal(got, tc.want) {
+				t.Errorf("expected %q of %d, got %q of %d", tc.want, tc.total, got, docs.Total)
+			}
+		})
+	}
+
+	invalid, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_documents",
+		Arguments: map[string]any{"filters": []string{"no-operator"}},
+	})
+	if err != nil {
+		t.Fatalf("call list_documents: %+v", err)
+	}
+	if !invalid.IsError {
+		t.Error("expected an invalid filter expression to be an error")
 	}
 }
 

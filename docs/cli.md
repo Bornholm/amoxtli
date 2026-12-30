@@ -520,7 +520,8 @@ amoxtli search --facts "quels projets utilisent PostgreSQL ?"  # avec les faits 
 Le serveur MCP expose par défaut quatre outils en lecture seule : `search` (contenu des
 sections inline, option `filters` — mêmes expressions que `--filter`,
 ex. `["type=code", "language=go"]`), `fetch_sections`, `list_collections` et
-`list_documents`.
+`list_documents` (même option `filters` : tous les documents qui y répondent, et
+pas seulement les meilleurs résultats d'une question).
 
 Les clients bornent la taille d'un résultat d'outil (souvent 16 Kio) et coupent
 au-delà, sans égard pour ce qui se trouve à l'endroit de la coupe. Le serveur

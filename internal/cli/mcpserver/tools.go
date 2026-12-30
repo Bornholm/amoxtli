@@ -113,9 +113,10 @@ type collectionResult struct {
 }
 
 type listDocumentsInput struct {
-	Collection string `json:"collection,omitempty" jsonschema:"restrict to a collection label or ID"`
-	SourceLike string `json:"source_like,omitempty" jsonschema:"only documents whose source contains this pattern (% for any text, _ for any character)"`
-	Limit      int    `json:"limit,omitempty" jsonschema:"maximum number of documents (default 20)"`
+	Collection string   `json:"collection,omitempty" jsonschema:"restrict to a collection label or ID"`
+	SourceLike string   `json:"source_like,omitempty" jsonschema:"only documents whose source contains this pattern (% for any text, _ for any character)"`
+	Filters    []string `json:"filters,omitempty" jsonschema:"only documents matching these metadata filters, written as for the search tool"`
+	Limit      int      `json:"limit,omitempty" jsonschema:"maximum number of documents (default 20)"`
 	// Page walks a corpus larger than one response can carry, rather than
 	// having the client cut the listing mid-document.
 	Page int `json:"page,omitempty" jsonschema:"0-based page index, skipping page*limit documents (defaults to the first page); compare the number of documents returned with total to know whether another page follows"`
@@ -188,7 +189,7 @@ func (s *Server) registerTools(iterative, groundingEnabled bool) {
 
 	mcp.AddTool(s.mcp, &mcp.Tool{
 		Name:        "list_documents",
-		Description: "List indexed documents, optionally restricted to a collection or source pattern. Returns one page at a time: total is the number of matching documents, page walks through them.",
+		Description: "List indexed documents, optionally restricted to a collection, a source pattern or metadata filters. With filters, it returns every document matching them, where search only returns the best results of a query. Returns one page at a time: total is the number of matching documents, page walks through them.",
 	}, s.handleListDocuments)
 
 	if s.rt.Codex.Ontology() != nil {
@@ -467,6 +468,11 @@ func (s *Server) handleListCollections(ctx context.Context, _ *mcp.CallToolReque
 }
 
 func (s *Server) handleListDocuments(ctx context.Context, _ *mcp.CallToolRequest, in listDocumentsInput) (*mcp.CallToolResult, listDocumentsOutput, error) {
+	conditions, err := filterexpr.ParseFilters(in.Filters)
+	if err != nil {
+		return nil, listDocumentsOutput{}, err
+	}
+
 	// A short page by default: documents carry their metadata, and fifty of
 	// them overshoot the size limit a client puts on a tool result — a listing
 	// cut at the far end loses its tail without saying so, where a page tells
@@ -478,26 +484,21 @@ func (s *Server) handleListDocuments(ctx context.Context, _ *mcp.CallToolRequest
 
 	page := max(in.Page, 0)
 
-	query := ingest.QueryDocumentsOptions{HeaderOnly: true, Limit: &limit, Page: &page}
+	query := ingest.QueryDocumentsOptions{Limit: &limit, Page: &page}
 	if in.SourceLike != "" {
 		query.SourcePattern = &in.SourceLike
 	}
 
-	var (
-		docs  []model.PersistedDocument
-		total int64
-		err   error
-	)
-
+	var restrictTo *model.CollectionID
 	if in.Collection != "" {
-		collID, resolveErr := s.rt.ResolveCollection(ctx, in.Collection, false)
-		if resolveErr != nil {
-			return nil, listDocumentsOutput{}, resolveErr
+		collID, err := s.rt.ResolveCollection(ctx, in.Collection, false)
+		if err != nil {
+			return nil, listDocumentsOutput{}, err
 		}
-		docs, total, err = s.rt.Store.QueryDocumentsByCollectionID(ctx, collID, query)
-	} else {
-		docs, total, err = s.rt.Store.QueryDocuments(ctx, query)
+		restrictTo = &collID
 	}
+
+	docs, total, err := ingest.ListDocuments(ctx, s.rt.Store, restrictTo, conditions, query)
 	if err != nil {
 		return nil, listDocumentsOutput{}, errors.WithStack(err)
 	}
