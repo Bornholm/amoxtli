@@ -264,7 +264,7 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 | `reindex [-c coll]` / `cleanup [-c coll]` | Maintenance de l'index |
 | `cache purge` | Vide le cache LLM sur disque (embeddings + chat) |
 | `cache prune [--max-age d] [--max-size n]` | Supprime les entrées du cache LLM inutilisées ou en excès de taille |
-| `backup [-o fichier]` / `restore <fichier>` | Sauvegarde/restauration |
+| `backup [-o fichier]` / `restore <fichier>` | Sauvegarde/restauration ; l'index plein texte n'est pas dans la sauvegarde, `restore` le refait à partir des documents |
 | `mcp` | Serveur MCP sur stdio |
 
 Options globales : `--json` (sortie machine), `-C <dir>`, `--config <fichier>`,

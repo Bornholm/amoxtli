@@ -1,10 +1,15 @@
 package amoxtli
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +140,156 @@ func TestCodexSmoke(t *testing.T) {
 
 	if len(results) == 0 {
 		t.Fatalf("len(results) after restore: no results")
+	}
+}
+
+// The full-text index is not in the snapshot: it is made again from the restored
+// documents, with their subsections.
+func TestRestoreFillsTheFullTextIndex(t *testing.T) {
+	ctx := context.Background()
+	codex, collID := newBleveCodex(t)
+
+	index := func(codex *Codex, collID model.CollectionID, path, content string) {
+		t.Helper()
+		if err := codex.IndexFileSync(ctx, collID, "works.md", strings.NewReader(content), WithIndexFileSource(&url.URL{Scheme: "file", Path: path})); err != nil {
+			t.Fatalf("IndexFileSync: %+v", errors.WithStack(err))
+		}
+	}
+	search := func(codex *Codex, query string) map[string][]model.SectionID {
+		t.Helper()
+		results, err := codex.Search(ctx, query, WithSearchMaxResults(100))
+		if err != nil {
+			t.Fatalf("Search: %+v", errors.WithStack(err))
+		}
+		sections := map[string][]model.SectionID{}
+		for _, r := range results {
+			sections[r.Source.Path] = r.Sections
+		}
+		return sections
+	}
+
+	const works = "# Works\n\nintroduction\n\n## Roof\n\nslate\n\n### Ridge\n\nzinc\n"
+	index(codex, collID, "/works.md", works)
+	// More than a batch.
+	for i := range restoreBatchSize {
+		index(codex, collID, fmt.Sprintf("/%d.md", i), "# Other\n\nplaster\n")
+	}
+
+	reader, err := codex.Backup(ctx)
+	if err != nil {
+		t.Fatalf("Backup: %+v", errors.WithStack(err))
+	}
+	defer reader.Close()
+	snapshot, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+
+	// One workspace is empty, the other has another version of a document.
+	empty, _ := newBleveCodex(t)
+	used, usedCollID := newBleveCodex(t)
+	index(used, usedCollID, "/works.md", "# Works\n\ncopper\n")
+
+	for name, restored := range map[string]*Codex{"empty": empty, "used": used} {
+		if err := restored.Restore(ctx, bytes.NewReader(snapshot)); err != nil {
+			t.Fatalf("%s: Restore: %+v", name, errors.WithStack(err))
+		}
+		if want, got := search(codex, "zinc"), search(restored, "zinc"); len(got) != 1 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: expected %v, got %v", name, want, got)
+		}
+		if got := search(restored, "plaster"); len(got) != restoreBatchSize {
+			t.Errorf("%s: %d documents found out of %d", name, len(got), restoreBatchSize)
+		}
+		if got := search(restored, "copper"); len(got) != 0 {
+			t.Errorf("%s: the former version is still found: %v", name, got)
+		}
+	}
+}
+
+// plainIndex hides all that an index can do besides index.Index.
+type (
+	searchIndex = index.Index
+	plainIndex  struct{ searchIndex }
+)
+
+// restorableIndex counts the documents it is given to index again.
+type restorableIndex struct {
+	plainIndex
+	restorable bool
+	documents  int
+	err        error
+}
+
+func (i *restorableIndex) Restorable() bool { return i.restorable }
+
+func (i *restorableIndex) RestoreDocuments(ctx context.Context, documents []model.Document) error {
+	i.documents += len(documents)
+	return i.err
+}
+
+// An index that is neither saved nor made again is empty after a restore: it
+// has to be told.
+func TestBackupWarnsAboutTheIndex(t *testing.T) {
+	ctx := context.Background()
+	source, collID := newBleveCodex(t)
+	if err := source.IndexFileSync(ctx, collID, "a.md", strings.NewReader("# A\n\nzinc\n"), WithIndexFileSource(&url.URL{Scheme: "file", Path: "/a.md"})); err != nil {
+		t.Fatalf("IndexFileSync: %+v", errors.WithStack(err))
+	}
+
+	plain := plainIndex{source.Index()}
+	needed := &restorableIndex{plainIndex: plain, restorable: true}
+	useless := &restorableIndex{plainIndex: plain}
+
+	for name, tc := range map[string]struct {
+		option Option
+		warned bool
+	}{
+		"plain":             {WithIndex(plain), true},
+		"plain in pipeline": {WithIndexers(Indexer{ID: "plain", Index: plain, Weight: 1}), true},
+		"restorable":        {WithIndex(needed), false},
+		"not restorable":    {WithIndex(useless), false},
+		"bleve":             {WithIndex(source.Index()), false},
+	} {
+		codex, err := New(ctx, WithStore(source.store), tc.option)
+		if err != nil {
+			t.Fatalf("%s: %+v", name, errors.WithStack(err))
+		}
+
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		reader, err := codex.Backup(ctx)
+		if err == nil {
+			err = codex.Restore(ctx, reader)
+			reader.Close()
+		}
+		slog.SetDefault(previous)
+		if err != nil {
+			t.Fatalf("%s: %+v", name, errors.WithStack(err))
+		}
+
+		if got := strings.Contains(logs.String(), "index left out of the snapshots"); got != tc.warned {
+			t.Errorf("%s: warned = %v, logs: %s", name, got, logs.String())
+		}
+	}
+
+	if needed.documents != 1 || useless.documents != 0 {
+		t.Errorf("%d and %d documents indexed again, want 1 and 0", needed.documents, useless.documents)
+	}
+
+	// An index that cannot be made again fails the restore.
+	needed.err = errors.New("disk full")
+	codex, err := New(ctx, WithStore(source.store), WithIndex(needed))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	reader, err := codex.Backup(ctx)
+	if err != nil {
+		t.Fatalf("Backup: %+v", errors.WithStack(err))
+	}
+	defer reader.Close()
+	if err := codex.Restore(ctx, reader); !errors.Is(err, needed.err) || !strings.Contains(err.Error(), "documents restored, but not every index") {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 
