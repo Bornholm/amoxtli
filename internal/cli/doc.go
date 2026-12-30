@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"text/tabwriter"
 
+	"github.com/bornholm/amoxtli/index/filterexpr"
 	"github.com/bornholm/amoxtli/ingest"
 	"github.com/bornholm/amoxtli/internal/cli/runtime"
 	"github.com/bornholm/amoxtli/model"
@@ -90,6 +91,7 @@ func newDocListCommand(opts *rootOptions) *cobra.Command {
 		collection string
 		orphaned   bool
 		sourceLike string
+		filters    []string
 		page       int
 		limit      int
 		sortBy     string
@@ -102,6 +104,11 @@ func newDocListCommand(opts *rootOptions) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+
+			conditions, err := filterexpr.ParseFilters(filters)
+			if err != nil {
+				return err
+			}
 
 			ws, cfg, err := opts.loadConfig()
 			if err != nil {
@@ -116,25 +123,18 @@ func newDocListCommand(opts *rootOptions) *cobra.Command {
 
 			query := queryOptions(page, limit, orphaned, sourceLike, sortBy, order, true)
 
-			var (
-				docs  []model.PersistedDocument
-				total int64
-			)
-
+			var restrictTo *model.CollectionID
 			if collection != "" {
 				collID, err := rt.ResolveCollection(ctx, collection, false)
 				if err != nil {
 					return err
 				}
-				docs, total, err = rt.Store.QueryDocumentsByCollectionID(ctx, collID, query)
-				if err != nil {
-					return errors.WithStack(err)
-				}
-			} else {
-				docs, total, err = rt.Store.QueryDocuments(ctx, query)
-				if err != nil {
-					return errors.WithStack(err)
-				}
+				restrictTo = &collID
+			}
+
+			docs, total, err := ingest.ListDocuments(ctx, rt.Store, restrictTo, conditions, query)
+			if err != nil {
+				return errors.WithStack(err)
 			}
 
 			infos := make([]docInfo, 0, len(docs))
@@ -162,6 +162,7 @@ func newDocListCommand(opts *rootOptions) *cobra.Command {
 	flags.StringVarP(&collection, "collection", "c", "", "restrict to a collection (label or ID)")
 	flags.BoolVar(&orphaned, "orphaned", false, "only documents without a collection")
 	flags.StringVar(&sourceLike, "source-like", "", "only documents whose source contains this pattern (% for any text, _ for any character)")
+	flags.StringArrayVar(&filters, "filter", nil, "metadata filter (key=value, key!=value, key>value..., key? if set, !key if unset, repeatable)")
 	flags.IntVar(&page, "page", 0, "page number (1-based)")
 	flags.IntVar(&limit, "limit", 50, "page size")
 	flags.StringVar(&sortBy, "sort", "", "sort column: source or created_at")

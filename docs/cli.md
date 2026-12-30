@@ -256,7 +256,7 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 | `add <fichier>... [-c collection] [--meta k=v] [--base-dir d] [--no-wait] [--no-ignore] [--no-file-metadata] [--timeout d]` | Indexe des fichiers |
 | `sync <dir> [-c collection] [--filter glob] [--base-dir d] [--dry-run] [--no-wait] [--no-ignore] [--no-file-metadata] [--timeout d]` | Synchronise l'index avec une arborescence (indexe, ignore l'inchangé, supprime les disparus) |
 | `search <requête> [-n N] [-c coll] [--filter k=v] [--cursor c] [--deep] [--facts] [--no-content]` | Recherche (—`--deep` = itérative LLM) |
-| `doc list\|show\|delete` | Inspecte et supprime des documents (suppression par lot via filtres) |
+| `doc list\|show\|delete` | Inspecte et supprime des documents (liste par métadonnées avec `list --filter`, suppression par lot via filtres) |
 | `facts suggest\|query\|entities\|schema\|rebuild` | Interroge les [faits](#faits) extraits des documents |
 | `collection create\|list\|show\|rename\|describe\|stats\|delete` | Gère les collections |
 | `image list\|get` | Liste les images stockées et en extrait une |
@@ -270,12 +270,13 @@ extension→langage (ex. `.phtml: php`). Langages intégrés : `go`, `javascript
 Options globales : `--json` (sortie machine), `-C <dir>`, `--config <fichier>`,
 `-v/--verbose` (journalisation debug sur stderr).
 
-Les filtres de métadonnées de `search --filter` acceptent les opérateurs `=`,
-`!=`, `>`, `>=`, `<`, `<=` (ex. `--filter 'year>=2020'`), plus deux formes de
-présence : `clé?` (le document porte la clé) et `!clé` (il ne la porte pas). Les
-valeurs sont typées automatiquement (`true`/`false` en booléen, nombre, sinon
-chaîne). Les guillemets sont nécessaires avec `<`, `>`, `!` et `?`, que le shell
-interprète sinon.
+Les filtres de métadonnées de `search --filter` et de `doc list --filter`
+acceptent les opérateurs `=`, `!=`, `>`, `>=`, `<`, `<=` (ex.
+`--filter 'year>=2020'`), plus deux formes de présence : `clé?` (le document
+porte la clé) et `!clé` (il ne la porte pas). Les valeurs sont typées
+automatiquement (`true`/`false` en booléen, nombre, sinon chaîne). Les
+guillemets sont nécessaires avec `<`, `>`, `!` et `?`, que le shell interprète
+sinon.
 
 Un `--cursor` est lié au `--filter` avec lequel il a été émis : le rejouer sous
 un filtre différent est refusé (il désignerait une position dans un autre
@@ -360,7 +361,13 @@ indexé, directement utilisables comme clés de `--filter` :
 amoxtli sync --base-dir . ./docs
 amoxtli search "authentification" --filter dirname=/docs/guides --filter extension=md
 amoxtli search "authentification" --filter 'indexed_at<2026-01-01T00:00:00Z'   # seulement parmi les documents indexés avant 2026
+amoxtli doc list --filter 'indexed_at<2026-01-01T00:00:00Z'                    # tous les documents indexés avant 2026
 ```
+
+`search` ne rend que les meilleurs résultats d'une question ; `doc list` rend
+tous les documents qui répondent au filtre, page par page (`--limit`, `--page`),
+avec leur nombre total. Plusieurs `--filter` se cumulent, entre eux et avec
+`--collection`, `--orphaned` et `--source-like`.
 
 - Les dates sont stockées au format canonique (RFC 3339, UTC, précision
   nanoseconde) : leur comparaison lexicographique est chronologique, quel que
