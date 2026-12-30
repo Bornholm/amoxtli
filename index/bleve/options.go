@@ -23,6 +23,10 @@ type OptionFunc func(opts *Options)
 // left out of the search. Without it, "plan de charge" is taken for Norwegian
 // and matches every French text on "de".
 //
+// OpenOrCreate refuses a code that CheckLanguages does not know, while NewIndex
+// ignores it. Norwegian is "nb" or "nn". The stop words of a language bleve has
+// no analyzer for here, such as Japanese, are still searched for.
+//
 // It only changes the queries: the indexed texts need not be indexed again.
 func WithLanguages(codes ...string) OptionFunc {
 	return func(opts *Options) {

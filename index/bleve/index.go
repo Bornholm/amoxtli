@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"sync"
 
 	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/analysis"
 	bleveQuery "github.com/blevesearch/bleve/v2/search/query"
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/model"
@@ -23,6 +25,8 @@ type Index struct {
 	recreated bool
 	// languages of the indexed texts, see WithLanguages.
 	languages []string
+	// queryAnalyzer returns the analyzer of the queries for these languages.
+	queryAnalyzer func() (analysis.Analyzer, error)
 }
 
 // DeleteByID implements index.Index.
@@ -282,7 +286,7 @@ func (i *Index) contentQuery(query string) (bleveQuery.Query, error) {
 
 	// A match query only takes an analyzer by its name in the mapping, which is
 	// stored with the index. This is what it makes of the terms.
-	analyzer, err := newQueryAnalyzer(i.languages)
+	analyzer, err := i.queryAnalyzer()
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -309,9 +313,14 @@ func (i *Index) Close() error {
 }
 
 func NewIndex(index bleve.Index, funcs ...OptionFunc) *Index {
+	languages := newOptions(funcs...).Languages
+
 	return &Index{
 		index:     index,
-		languages: newOptions(funcs...).Languages,
+		languages: languages,
+		queryAnalyzer: sync.OnceValues(func() (analysis.Analyzer, error) {
+			return newQueryAnalyzer(languages)
+		}),
 	}
 }
 
