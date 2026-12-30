@@ -67,8 +67,6 @@ func (f *Facts) RefreshSource(ctx context.Context, store Store, source *url.URL)
 }
 
 func documentBySource(ctx context.Context, store Store, source *url.URL) (model.PersistedDocument, error) {
-	// Not GetDocumentByID: it leaves out the nested sections, which the facts
-	// refer to.
 	limit := 1
 	documents, _, err := store.QueryDocuments(ctx, QueryDocumentsOptions{MatchingSource: source, Limit: &limit})
 	if err != nil {

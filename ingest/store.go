@@ -31,6 +31,8 @@ type Store interface {
 	// QueryDocumentsByCollectionID retrieves all documents belonging to a specific collection.
 	QueryDocumentsByCollectionID(ctx context.Context, collectionID model.CollectionID, opts QueryDocumentsOptions) ([]model.PersistedDocument, int64, error)
 
+	// GetSectionByID and GetSectionsByIDs return the sections with their direct
+	// subsections only: use GetDocumentByID for the whole tree.
 	GetSectionByID(ctx context.Context, id model.SectionID) (model.Section, error)
 	GetSectionsByIDs(ctx context.Context, ids []model.SectionID) (map[model.SectionID]model.Section, error)
 	SectionExists(ctx context.Context, id model.SectionID) (bool, error)
