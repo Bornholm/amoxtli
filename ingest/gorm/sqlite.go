@@ -34,7 +34,13 @@ func NewSQLiteStore(dsn string, funcs ...StoreOptionFunc) (*Store, error) {
 		pragmas = append(pragmas, "journal_mode(wal)", "synchronous(normal)")
 	}
 
-	db, err := gorm.Open(gormlite.Open(withPragmas(dsn, pragmas)), &gorm.Config{
+	// A transaction takes the write lock when it begins. Most read before they
+	// write, and SQLite refuses at once to turn a read into a write when another
+	// connection has written in between: busy_timeout does not apply then.
+	// Read-only transactions are not concerned.
+	dsn = withTxLock(withPragmas(dsn, pragmas), "immediate")
+
+	db, err := gorm.Open(gormlite.Open(dsn), &gorm.Config{
 		Logger: newLogger(),
 	})
 	if err != nil {
@@ -78,9 +84,24 @@ func withPragmas(dsn string, pragmas []string) string {
 	for _, p := range pragmas {
 		values = append(values, "_pragma="+url.QueryEscape(p))
 	}
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
+	return withQuery(dsn, strings.Join(values, "&"))
+}
+
+// withTxLock sets how the transactions of a file: URI begin, unless it already
+// tells.
+func withTxLock(dsn string, mode string) string {
+	_, query, _ := strings.Cut(dsn, "?")
+	// The driver reports a query that is not valid when it opens the database.
+	if values, err := url.ParseQuery(query); err != nil || values.Has("_txlock") {
+		return dsn
 	}
-	return dsn + separator + strings.Join(values, "&")
+	return withQuery(dsn, "_txlock="+url.QueryEscape(mode))
+}
+
+// withQuery adds parameters, already encoded, to a file: URI.
+func withQuery(dsn string, query string) string {
+	if strings.Contains(dsn, "?") {
+		return dsn + "&" + query
+	}
+	return dsn + "?" + query
 }
