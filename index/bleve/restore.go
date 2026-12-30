@@ -8,7 +8,8 @@ import (
 	"github.com/pkg/errors"
 )
 
-// RestoreDocuments implements service.Restorable.
+// RestoreDocuments implements backup.Restorable. The documents replace those
+// with the same source.
 func (i *Index) RestoreDocuments(ctx context.Context, documents []model.Document) error {
 	batch := i.index.NewBatch()
 	flush := func() error {
@@ -26,6 +27,12 @@ func (i *Index) RestoreDocuments(ctx context.Context, documents []model.Document
 	}
 
 	for _, d := range documents {
+		if source := d.Source(); source != nil {
+			if err := i.DeleteBySource(ctx, source); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+
 		err := model.WalkSections(d, func(s model.Section) error {
 			id, resource, err := i.getIndexableResource(ctx, s)
 			if err != nil {

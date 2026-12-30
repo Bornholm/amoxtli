@@ -78,11 +78,18 @@ func (c *Composite) writeSnapshotablePart(ctx context.Context, multi *multipart.
 // RestoreSnapshot implements port.Snapshotable.
 func (c *Composite) RestoreSnapshot(ctx context.Context, r io.Reader) error {
 	reader := multipart.NewReader(r, c.boundary)
+	restored := map[string]bool{}
 
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				for _, s := range c.snapshotables {
+					if !restored[s.SnapshotID()] {
+						slog.WarnContext(ctx, "nothing to restore in the snapshot", slog.String("snapshotID", s.SnapshotID()))
+					}
+				}
+
 				return nil
 			}
 
@@ -92,6 +99,8 @@ func (c *Composite) RestoreSnapshot(ctx context.Context, r io.Reader) error {
 		if err := c.restoreSnapshotPart(ctx, part); err != nil {
 			return errors.WithStack(err)
 		}
+
+		restored[part.Header.Get(headerSnapshotID)] = true
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"github.com/pkg/errors"
 )
 
-// RestoreDocuments implements service.Restorable.
+// RestoreDocuments implements backup.Restorable.
 func (i *Index) RestoreDocuments(ctx context.Context, documents []model.Document) error {
 	restorables := i.getRestorables()
 	for _, r := range restorables {

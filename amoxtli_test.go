@@ -1,10 +1,14 @@
 package amoxtli
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +139,69 @@ func TestCodexSmoke(t *testing.T) {
 
 	if len(results) == 0 {
 		t.Fatalf("len(results) after restore: no results")
+	}
+}
+
+// The full-text index is not in the snapshot: it is made again from the restored
+// documents, with their subsections.
+func TestRestoreFillsTheFullTextIndex(t *testing.T) {
+	ctx := context.Background()
+	codex, collID := newBleveCodex(t)
+
+	index := func(codex *Codex, collID model.CollectionID, path, content string) {
+		t.Helper()
+		if err := codex.IndexFileSync(ctx, collID, "works.md", strings.NewReader(content), WithIndexFileSource(&url.URL{Scheme: "file", Path: path})); err != nil {
+			t.Fatalf("IndexFileSync: %+v", errors.WithStack(err))
+		}
+	}
+	search := func(codex *Codex, query string) map[string][]model.SectionID {
+		t.Helper()
+		results, err := codex.Search(ctx, query, WithSearchMaxResults(100))
+		if err != nil {
+			t.Fatalf("Search: %+v", errors.WithStack(err))
+		}
+		sections := map[string][]model.SectionID{}
+		for _, r := range results {
+			sections[r.Source.Path] = r.Sections
+		}
+		return sections
+	}
+
+	const works = "# Works\n\nintroduction\n\n## Roof\n\nslate\n\n### Ridge\n\nzinc\n"
+	index(codex, collID, "/works.md", works)
+	// More than a batch.
+	for i := range restoreBatchSize {
+		index(codex, collID, fmt.Sprintf("/%d.md", i), "# Other\n\nplaster\n")
+	}
+
+	reader, err := codex.Backup(ctx)
+	if err != nil {
+		t.Fatalf("Backup: %+v", errors.WithStack(err))
+	}
+	defer reader.Close()
+	snapshot, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+
+	// One workspace is empty, the other has another version of a document.
+	empty, _ := newBleveCodex(t)
+	used, usedCollID := newBleveCodex(t)
+	index(used, usedCollID, "/works.md", "# Works\n\ncopper\n")
+
+	for name, restored := range map[string]*Codex{"empty": empty, "used": used} {
+		if err := restored.Restore(ctx, bytes.NewReader(snapshot)); err != nil {
+			t.Fatalf("%s: Restore: %+v", name, errors.WithStack(err))
+		}
+		if want, got := search(codex, "zinc"), search(restored, "zinc"); len(got) != 1 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: expected %v, got %v", name, want, got)
+		}
+		if got := search(restored, "plaster"); len(got) != restoreBatchSize {
+			t.Errorf("%s: %d documents found out of %d", name, len(got), restoreBatchSize)
+		}
+		if got := search(restored, "copper"); len(got) != 0 {
+			t.Errorf("%s: the former version is still found: %v", name, got)
+		}
 	}
 }
 

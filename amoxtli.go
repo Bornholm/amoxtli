@@ -687,8 +687,10 @@ func (c *Codex) Reindex(ctx context.Context) (task.ID, error) {
 	return taskID, nil
 }
 
-// Backup streams a snapshot of the index, the document store and — when one is
-// configured — the blob store, as a multipart archive.
+// Backup streams a snapshot of the indexes, the document store and — when one is
+// configured — the blob store, as a multipart archive. The indexes that can be
+// made again from the documents, such as the full-text one, are left out:
+// Restore does it.
 func (c *Codex) Backup(ctx context.Context) (io.ReadCloser, error) {
 	reader, err := c.compositeSnapshotable().GenerateSnapshot(ctx)
 	if err != nil {
@@ -704,6 +706,10 @@ func (c *Codex) Restore(ctx context.Context, r io.Reader) error {
 		return errors.WithStack(err)
 	}
 
+	if err := c.restoreIndexes(ctx); err != nil {
+		return errors.Wrap(err, "documents restored, but not every index")
+	}
+
 	// Facts are derived from the documents, so the snapshot has none.
 	if c.facts != nil {
 		if _, err := c.facts.Rebuild(ctx, c.store); err != nil {
@@ -712,6 +718,41 @@ func (c *Codex) Restore(ctx context.Context, r io.Reader) error {
 	}
 
 	return nil
+}
+
+// restoreBatchSize bounds the documents held in memory to index them again.
+const restoreBatchSize = 50
+
+// restoreIndexes indexes the stored documents in the indexes that a snapshot
+// leaves out, such as the full-text one.
+func (c *Codex) restoreIndexes(ctx context.Context) error {
+	restorable, ok := c.index.(backup.Restorable)
+	if !ok {
+		return nil
+	}
+
+	batch := make([]model.Document, 0, restoreBatchSize)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := restorable.RestoreDocuments(ctx, batch); err != nil {
+			return errors.WithStack(err)
+		}
+		batch = batch[:0]
+		return nil
+	}
+
+	if err := ingest.WalkDocuments(ctx, c.store, nil, func(doc model.PersistedDocument) error {
+		if batch = append(batch, doc); len(batch) < restoreBatchSize {
+			return nil
+		}
+		return flush()
+	}); err != nil {
+		return errors.WithStack(err)
+	}
+
+	return flush()
 }
 
 func (c *Codex) compositeSnapshotable() *backup.Composite {
