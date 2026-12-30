@@ -39,6 +39,12 @@ func TestQueryAnalyzerDropsStopWords(t *testing.T) {
 			want:  []string{"valid", "period", "smart", "card"},
 		},
 		{
+			name:  "German and English equally likely",
+			query: "What award has Marlee Matlin won?",
+			langs: []string{"de", "en"},
+			want:  []string{"what", "award", "has", "marle", "matlin", "won", "award", "marle", "matlin", "won"},
+		},
+		{
 			name:  "Only stop words",
 			query: "pour les",
 			langs: []string{"fr"},

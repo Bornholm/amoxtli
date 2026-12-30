@@ -26,7 +26,8 @@ const minSegmentBytes = 60
 // whether the detection is reliable. Callers that record the result — as
 // searchable metadata, say — must honour the boolean: whatlanggo always
 // returns *a* language, and on short or code-heavy inputs that guess is
-// arbitrary.
+// arbitrary. Between equally likely languages, it is the first in alphabetical
+// order.
 //
 // Dominance is measured by volume of text, so a document that is mostly French
 // with an English appendix reports French rather than being written off as
@@ -92,7 +93,7 @@ func DetectAll(text string, max int) []string {
 // bestGuess returns the most likely language of a text, and whether the
 // detection is reliable. Several languages can be equally likely, in which case
 // whatlanggo returns any of them, not always the same: they are all returned,
-// in a fixed order.
+// in alphabetical order, without those that have no ISO 639-1 code.
 func bestGuess(text string) ([]string, bool) {
 	info := whatlanggo.Detect(text)
 
@@ -118,9 +119,19 @@ func bestGuess(text string) ([]string, bool) {
 		codes = append(codes, next.Iso6391())
 	}
 
-	slices.Sort(codes)
+	return sortedCodes(codes), false
+}
 
-	return codes, false
+// sortedCodes sorts the codes of some languages and leaves out the empty ones,
+// unless there is nothing else.
+func sortedCodes(codes []string) []string {
+	slices.Sort(codes)
+	codes = slices.Compact(codes)
+	if len(codes) > 1 && codes[0] == "" {
+		codes = codes[1:]
+	}
+
+	return codes
 }
 
 // weightedLang is a language and the number of bytes of text attributed to it.
