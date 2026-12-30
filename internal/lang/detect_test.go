@@ -54,6 +54,35 @@ func TestDetectShortTextIsUnreliable(t *testing.T) {
 	}
 }
 
+// The detector picks any of the languages that are equally likely, and not
+// always the same: neither may the callers see.
+func TestDetectTies(t *testing.T) {
+	for text, want := range map[string][]string{
+		"What award has Marlee Matlin won?":         {"de", "en"},
+		"Who was Tesla's nephew?":                   {"es", "lt"},
+		"What did mlolongo system lead to?":         {"af", "pt"},
+		"Who assembles the authors' contributions?": {"en", "fr"},
+	} {
+		for range 200 {
+			if langs := DetectAll(text, 0); !slices.Equal(langs, want) {
+				t.Fatalf("DetectAll(%q) = %v, want %v", text, langs, want)
+			}
+			if code, reliable := Detect(text); code != want[0] || reliable {
+				t.Fatalf("Detect(%q) = %s, %v, want %s, unreliable", text, code, reliable, want[0])
+			}
+		}
+
+		if langs := DetectAll(text, 1); !slices.Equal(langs, want[:1]) {
+			t.Errorf("DetectAll(%q, 1) = %v, want %v", text, langs, want[:1])
+		}
+	}
+
+	// Not a tie: no language at all.
+	if langs := DetectAll("123", 0); len(langs) != 1 {
+		t.Errorf("DetectAll(\"123\") = %v", langs)
+	}
+}
+
 func TestDetectAll(t *testing.T) {
 	t.Run("MixedText", func(t *testing.T) {
 		langs := DetectAll(frenchText+"\n\n"+englishText, 0)

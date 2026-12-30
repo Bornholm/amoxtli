@@ -6,6 +6,7 @@
 package lang
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,9 +43,9 @@ func Detect(text string) (string, bool) {
 	// No segment was long or distinctive enough for a verdict. whatlanggo
 	// still has an opinion on the text as a whole; hand it over with its own
 	// reliability flag rather than silently dropping the language.
-	info := whatlanggo.Detect(text)
+	langs, reliable := bestGuess(text)
 
-	return info.Lang.Iso6391(), info.IsReliable()
+	return langs[0], reliable
 }
 
 // DetectAll returns the ISO 639-1 codes of the languages found in text,
@@ -57,9 +58,10 @@ func Detect(text string) (string, bool) {
 // French and English at 0.48 confidence and declares it unreliable, which is
 // how a bilingual corpus ends up indexed under a single analyzer.
 //
-// When no paragraph is decidable, the result falls back to the single
-// best-guess language of the whole text, so a short field still gets its
-// analyzer instead of none.
+// When no paragraph is decidable, the result falls back to the best-guess
+// language of the whole text, so a short field still gets its analyzer instead
+// of none. Languages that are equally likely are all returned: nothing tells
+// which one to leave out.
 func DetectAll(text string, max int) []string {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -71,8 +73,8 @@ func DetectAll(text string, max int) []string {
 
 	weighted := detectBySegment(text)
 	if len(weighted) == 0 {
-		info := whatlanggo.Detect(text)
-		return []string{info.Lang.Iso6391()}
+		langs, _ := bestGuess(text)
+		return langs[:min(max, len(langs))]
 	}
 
 	if len(weighted) > max {
@@ -85,6 +87,40 @@ func DetectAll(text string, max int) []string {
 	}
 
 	return langs
+}
+
+// bestGuess returns the most likely language of a text, and whether the
+// detection is reliable. Several languages can be equally likely, in which case
+// whatlanggo returns any of them, not always the same: they are all returned,
+// in a fixed order.
+func bestGuess(text string) ([]string, bool) {
+	info := whatlanggo.Detect(text)
+
+	// The confidence comes from the distance to the second language.
+	if info.Confidence > 0 || info.Lang < 0 {
+		return []string{info.Lang.Iso6391()}, info.IsReliable()
+	}
+
+	tied := map[whatlanggo.Lang]bool{info.Lang: true}
+	codes := []string{info.Lang.Iso6391()}
+	for {
+		next := whatlanggo.DetectLangWithOptions(text, whatlanggo.Options{Blacklist: tied})
+		if next < 0 {
+			break
+		}
+
+		pair := map[whatlanggo.Lang]bool{info.Lang: true, next: true}
+		if whatlanggo.DetectWithOptions(text, whatlanggo.Options{Whitelist: pair}).Confidence > 0 {
+			break
+		}
+
+		tied[next] = true
+		codes = append(codes, next.Iso6391())
+	}
+
+	slices.Sort(codes)
+
+	return codes, false
 }
 
 // weightedLang is a language and the number of bytes of text attributed to it.
