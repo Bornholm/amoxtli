@@ -41,9 +41,11 @@ func TestDocDeleteFilters(t *testing.T) {
 func TestDocListFilters(t *testing.T) {
 	root := t.TempDir()
 	mustRunCLI(t, "-C", root, "init")
-	for _, file := range []string{"old/a.md", "old/b.txt", "new/a.md", "new/b.md"} {
+	for _, file := range []string{"old/a.md", "new/a.md", "new/b.md"} {
 		writeFile(t, filepath.Join(root, "docs", file), "# Title\n\n"+file+"\n")
 	}
+	// Indexed without any external converter, as Markdown is.
+	writeFile(t, filepath.Join(root, "docs", "old/b.go"), "package old\n\n// B does nothing.\nfunc B() {}\n")
 	mustRunCLI(t, "-C", root, "sync", "--base-dir", root, filepath.Join(root, "docs"))
 
 	for name, tc := range map[string]struct {
@@ -56,7 +58,7 @@ func TestDocListFilters(t *testing.T) {
 		"date":              {[]string{"--filter", "indexed_at<2020-01-01T00:00:00Z"}, 0, nil},
 		"absent":            {[]string{"--filter", "!extension"}, 0, nil},
 		"with a source":     {[]string{"--filter", "extension=md", "--source-like", "/old/"}, 1, []string{"old/a.md"}},
-		"with a collection": {[]string{"--filter", "extension=txt", "-c", "default"}, 1, []string{"old/b.txt"}},
+		"with a collection": {[]string{"--filter", "extension=go", "-c", "default"}, 1, []string{"old/b.go"}},
 		"orphaned":          {[]string{"--filter", "extension=md", "--orphaned"}, 0, nil},
 		"second page":       {[]string{"--filter", "extension=md", "--limit", "2", "--page", "2"}, 3, []string{"old/a.md"}},
 		"descending":        {[]string{"--filter", "extension=md", "--sort", "source", "--order", "desc"}, 3, []string{"old/a.md", "new/b.md", "new/a.md"}},
