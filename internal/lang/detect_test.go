@@ -55,13 +55,17 @@ func TestDetectShortTextIsUnreliable(t *testing.T) {
 }
 
 // The detector picks any of the languages that are equally likely, and not
-// always the same: neither may the callers see.
+// always the same: neither may the callers see. The texts are ties with the
+// profiles of whatlanggo v1.0.1.
 func TestDetectTies(t *testing.T) {
 	for text, want := range map[string][]string{
 		"What award has Marlee Matlin won?":         {"de", "en"},
 		"Who was Tesla's nephew?":                   {"es", "lt"},
 		"What did mlolongo system lead to?":         {"af", "pt"},
 		"Who assembles the authors' contributions?": {"en", "fr"},
+		// Along with languages that have no ISO 639-1 code.
+		"addition": {"en"},
+		"paléo":    {"tl"},
 	} {
 		for range 200 {
 			if langs := DetectAll(text, 0); !slices.Equal(langs, want) {
@@ -78,8 +82,8 @@ func TestDetectTies(t *testing.T) {
 	}
 
 	// Not a tie: no language at all.
-	if langs := DetectAll("123", 0); len(langs) != 1 {
-		t.Errorf("DetectAll(\"123\") = %v", langs)
+	if langs := DetectAll("123", 0); !slices.Equal(langs, []string{""}) {
+		t.Errorf("DetectAll(\"123\") = %q", langs)
 	}
 }
 
