@@ -15,12 +15,14 @@ import (
 	"github.com/bornholm/amoxtli/blob"
 	"github.com/bornholm/amoxtli/index/pipeline"
 	"github.com/bornholm/amoxtli/ingest"
+	"github.com/bornholm/amoxtli/internal/indexable"
 	"github.com/bornholm/amoxtli/internal/stagectx"
 	"github.com/bornholm/amoxtli/llmx"
 	"github.com/bornholm/amoxtli/markdown/imagetext"
 	"github.com/bornholm/amoxtli/model"
 	"github.com/bornholm/amoxtli/ontology"
 	"github.com/bornholm/amoxtli/retrieval"
+	"github.com/bornholm/amoxtli/sourcecode"
 	"github.com/bornholm/amoxtli/task"
 	taskGorm "github.com/bornholm/amoxtli/task/gorm"
 	taskMemory "github.com/bornholm/amoxtli/task/memory"
@@ -48,6 +50,7 @@ type Codex struct {
 	index             index.Index
 	store             ingest.Store
 	blobs             blob.Store
+	sourceCode        *sourcecode.Registry
 	taskRunner        task.Runner
 	evaluator         retrieval.EvidenceEvaluator
 	groundingFailOpen bool
@@ -77,6 +80,7 @@ func New(ctx context.Context, funcs ...Option) (*Codex, error) {
 
 	codex := &Codex{
 		snapshotBoundary: opts.snapshotBoundary,
+		sourceCode:       opts.sourceCode,
 	}
 
 	store := opts.store
@@ -747,6 +751,10 @@ func (c *Codex) restoreIndexes(ctx context.Context) error {
 	}
 
 	if err := ingest.WalkDocuments(ctx, c.store, nil, func(doc model.PersistedDocument) error {
+		doc, err := indexable.Document(doc, c.sourceCode)
+		if err != nil {
+			return errors.WithStack(err)
+		}
 		if batch = append(batch, doc); len(batch) < restoreBatchSize {
 			return nil
 		}

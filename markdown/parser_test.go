@@ -428,3 +428,52 @@ func dumpSection(t *testing.T, section model.Section, indent string) {
 		}
 	}
 }
+
+// TestParseClosesTableRows: a section ending with a table used to stop before
+// the bar closing its last row, and one cut inside a table to start with it.
+func TestParseClosesTableRows(t *testing.T) {
+	const table = "| a | b |\n|---|---|\n"
+
+	for source, want := range map[string]string{
+		"# T\n\n" + table + "| x | y |\n":           "| x | y |",
+		"# T\n\n" + table + "| x | [y](z)  | \t\n":  "| x | [y](z)  |",
+		"# T\n\n" + table + "| x | y\n":             "| x | y",
+		"# T\n\n" + table + "| x |\n":               "| x |",
+		"# T\n\n" + table + "| x | |\n":             "| x | |",
+		"# T\n\n" + table + "| x | y |\n\n# U\n\nz": "| x | y |",
+	} {
+		doc, err := Parse([]byte(source))
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+
+		section := doc.Sections()[0]
+		if children := section.Sections(); len(children) > 0 {
+			section = children[0]
+		}
+		content, err := doc.Chunk(section.Start(), section.End())
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		if !strings.HasSuffix(string(content), "\n"+want) {
+			t.Errorf("%q: expected the section to end with %q, got %q", source, want, content)
+		}
+	}
+
+	doc, err := Parse([]byte("# T\n\n"+table+strings.Repeat("| some words | some others |\n", 40)), WithMaxWordPerSection(30))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	if n := model.CountSections(doc); n < 3 {
+		t.Fatalf("expected the table to be cut, got %d sections", n)
+	}
+	if err := model.WalkSections(doc, func(s model.Section) error {
+		content, err := doc.Chunk(s.Start(), s.End())
+		if strings.HasPrefix(strings.TrimSpace(string(content)), "|\n") {
+			t.Errorf("section starting with the end of a row: %q", content)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"github.com/bornholm/amoxtli/blob"
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/ingest"
+	"github.com/bornholm/amoxtli/internal/indexable"
 	"github.com/bornholm/amoxtli/model"
 	"github.com/pkg/errors"
 )
@@ -225,6 +226,11 @@ func (c *Codex) SetDocumentCollections(ctx context.Context, id model.DocumentID,
 		if err := c.index.DeleteBySource(ctx, source); err != nil {
 			return errors.WithStack(err)
 		}
+	}
+
+	document, err = indexable.Document(document, c.sourceCode)
+	if err != nil {
+		return errors.WithStack(err)
 	}
 
 	if err := c.index.Index(ctx, document); err != nil {

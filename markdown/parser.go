@@ -12,6 +12,7 @@ import (
 	"github.com/pkg/errors"
 	meta "github.com/yuin/goldmark-meta"
 	"github.com/yuin/goldmark/ast"
+	extast "github.com/yuin/goldmark/extension/ast"
 	gmParser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
@@ -134,6 +135,10 @@ func Parse(data []byte, funcs ...OptionFunc) (*Document, error) {
 		}
 		return currentWords, nil
 	}
+
+	// rowEnds gives, from the end of the last cell of a table row, the end of the
+	// bar that closes the row, which is in no node.
+	rowEnds := make(map[int]int)
 
 	// splitSection closes previous and opens the section that follows it.
 	splitSection := func(previous *Section) *Section {
@@ -293,6 +298,12 @@ func Parse(data []byte, funcs ...OptionFunc) (*Document, error) {
 				previousBlock = block
 			}
 
+			if cell, isCell := n.(*extast.TableCell); isCell && isLastCell(cell) {
+				if closed := closeTableRow(data, end); closed > end {
+					rowEnds[end] = closed
+				}
+			}
+
 			// A node inside the current section adds nothing to it. The
 			// inlines of a heading are such nodes, since the heading branch
 			// already covers the whole line and counts its words. Splitting on
@@ -322,9 +333,50 @@ func Parse(data []byte, funcs ...OptionFunc) (*Document, error) {
 		return nil, errors.WithStack(err)
 	}
 
+	closeTableRows(document.sections, rowEnds)
+
 	document.sections = pruneRedundant(document.sections, nil)
 
 	return document, nil
+}
+
+// isLastCell tells whether a cell is the last one written in its row. The parser
+// fills the rows shorter than the header with cells that have no lines.
+func isLastCell(cell *extast.TableCell) bool {
+	next := cell.NextSibling()
+
+	return next == nil || next.Lines().Len() == 0
+}
+
+// closeTableRows moves the bounds of the sections past the bar closing a table
+// row, when they are just before it. It runs on the finished tree: the words of
+// the sections decide the cuts, and the bars must not move them.
+func closeTableRows(sections []*Section, rowEnds map[int]int) {
+	for _, s := range sections {
+		if closed, ok := rowEnds[s.start]; ok {
+			s.start = closed
+		}
+		if closed, ok := rowEnds[s.end]; ok {
+			s.end = closed
+		}
+		closeTableRows(s.sections, rowEnds)
+	}
+}
+
+// closeTableRow returns the end of the row whose last cell ends at end, the bar
+// that closes it included, when there is one.
+func closeTableRow(data []byte, end int) int {
+	for i := end; i < len(data); i++ {
+		switch data[i] {
+		case ' ', '\t':
+		case '|':
+			return i + 1
+		default:
+			return end
+		}
+	}
+
+	return end
 }
 
 // sectionWords counts the words of a section's content.
