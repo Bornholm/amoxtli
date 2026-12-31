@@ -404,7 +404,7 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 
 				supportedExtensions := h.fileConverter.SupportedExtensions()
 
-				if supported := slices.Contains(supportedExtensions, ext); !supported {
+				if supported := slices.ContainsFunc(supportedExtensions, func(s string) bool { return strings.EqualFold(s, ext) }); !supported {
 					return errors.Wrapf(convert.ErrNotSupported, "file extension '%s' is not supported by the file converter", ext)
 				}
 

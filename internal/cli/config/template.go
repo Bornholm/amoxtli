@@ -171,9 +171,10 @@ converter:
   # standalone pandoc converter above.
   libreoffice:
     enabled: auto
-  # Native converter: spreadsheets, and the .doc and .txt files that the two
-  # above do not take. It needs no binary, so "auto" enables it. It reads the
-  # text only, without the images.
+  # Native converter: spreadsheets, and the .doc and .txt files when no
+  # converter above takes them: pandoc takes .txt, LibreOffice .doc and .txt.
+  # It needs no binary, so "auto" enables it. It reads the text only, without
+  # the images.
   # Supported: .xlsx .xlsm .ods .xls .doc .txt
   native:
     enabled: auto

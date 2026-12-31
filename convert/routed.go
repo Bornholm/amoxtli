@@ -15,11 +15,12 @@ type Routed struct {
 	converters          []Converter
 }
 
-// Convert implements Converter.
+// Convert implements Converter. The first converter that supports the extension,
+// whatever its case, converts the file: its error is final.
 func (c *Routed) Convert(ctx context.Context, filename string, r io.Reader) (io.ReadCloser, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
+	ext := filepath.Ext(filename)
 	for _, c := range c.converters {
-		if !slices.Contains(c.SupportedExtensions(), ext) {
+		if !slices.ContainsFunc(c.SupportedExtensions(), func(s string) bool { return strings.EqualFold(s, ext) }) {
 			continue
 		}
 
@@ -34,7 +35,7 @@ func (c *Routed) Convert(ctx context.Context, filename string, r io.Reader) (io.
 	return nil, errors.WithStack(ErrNotSupported)
 }
 
-// SupportedExtensions implements Converter.
+// SupportedExtensions implements Converter. The extensions are in lower case.
 func (c *Routed) SupportedExtensions() []string {
 	return c.supportedExtensions
 }
@@ -42,7 +43,9 @@ func (c *Routed) SupportedExtensions() []string {
 func NewRouted(converters ...Converter) *Routed {
 	supportedExtensions := make([]string, 0)
 	for _, c := range converters {
-		supportedExtensions = append(supportedExtensions, c.SupportedExtensions()...)
+		for _, ext := range c.SupportedExtensions() {
+			supportedExtensions = append(supportedExtensions, strings.ToLower(ext))
+		}
 	}
 
 	return &Routed{
