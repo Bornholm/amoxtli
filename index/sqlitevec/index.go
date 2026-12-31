@@ -16,6 +16,7 @@ import (
 
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/internal/cdc"
+	"github.com/bornholm/amoxtli/internal/syncx"
 	"github.com/bornholm/amoxtli/model"
 	"github.com/bornholm/genai/llm"
 	"github.com/ncruces/go-sqlite3"
@@ -1298,18 +1299,16 @@ func initializeConn(conn *sqlite3.Conn, model string, vectorSize int) error {
 	return nil
 }
 
+// createGetConn defers the initialization to the first use of the connection. It
+// is tried again after a failure, such as a database locked by another process.
 func createGetConn(conn *sqlite3.Conn, model string, vectorSize int) func(ctx context.Context) (*sqlite3.Conn, error) {
-	var (
-		migrateOnce sync.Once
-		migrateErr  error
-	)
+	initialize := syncx.OnceSuccess(func(context.Context) error {
+		return initializeConn(conn, model, vectorSize)
+	})
 
 	return func(ctx context.Context) (*sqlite3.Conn, error) {
-		migrateOnce.Do(func() {
-			migrateErr = initializeConn(conn, model, vectorSize)
-		})
-		if migrateErr != nil {
-			return nil, errors.WithStack(migrateErr)
+		if err := initialize(ctx); err != nil {
+			return nil, errors.WithStack(err)
 		}
 
 		return conn, nil

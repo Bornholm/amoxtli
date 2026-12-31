@@ -2,29 +2,23 @@ package gorm
 
 import (
 	"context"
-	"sync"
 
+	"github.com/bornholm/amoxtli/internal/syncx"
 	"github.com/pkg/errors"
 	"gorm.io/gorm"
 )
 
-// createGetDatabase defers the auto-migration to the first use of the store
-// and runs it once, the same mechanism as ingest/gorm: a store built on a
-// shared connection must not migrate at construction time.
+// createGetDatabase defers the auto-migration to the first use of the store,
+// the same mechanism as ingest/gorm: a store built on a shared connection must
+// not migrate at construction time. A failed migration is tried again.
 func createGetDatabase(db *gorm.DB, models ...any) func(ctx context.Context) (*gorm.DB, error) {
-	var (
-		migrateOnce sync.Once
-		migrateErr  error
-	)
+	migrate := syncx.OnceSuccess(func(context.Context) error {
+		return errors.WithStack(db.AutoMigrate(models...))
+	})
 
 	return func(ctx context.Context) (*gorm.DB, error) {
-		migrateOnce.Do(func() {
-			if err := db.AutoMigrate(models...); err != nil {
-				migrateErr = errors.WithStack(err)
-			}
-		})
-		if migrateErr != nil {
-			return nil, errors.WithStack(migrateErr)
+		if err := migrate(ctx); err != nil {
+			return nil, errors.WithStack(err)
 		}
 
 		return db, nil

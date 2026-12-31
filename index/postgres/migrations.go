@@ -3,8 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"sync"
 
+	"github.com/bornholm/amoxtli/internal/syncx"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pkg/errors"
 )
@@ -61,23 +61,23 @@ func migrations(vectorSize int) []string {
 	}
 }
 
+// createGetPool defers the migrations to the first use of the pool. They run
+// with the context of the caller, and are tried again after a failure: they can
+// all be run several times.
 func createGetPool(pool *pgxpool.Pool, migrations []string) func(ctx context.Context) (*pgxpool.Pool, error) {
-	var (
-		migrateOnce sync.Once
-		migrateErr  error
-	)
+	migrate := syncx.OnceSuccess(func(ctx context.Context) error {
+		for _, sql := range migrations {
+			if _, err := pool.Exec(ctx, sql); err != nil {
+				return errors.Wrapf(err, "could not execute migration '%s'", sql)
+			}
+		}
+
+		return nil
+	})
 
 	return func(ctx context.Context) (*pgxpool.Pool, error) {
-		migrateOnce.Do(func() {
-			for _, sql := range migrations {
-				if _, err := pool.Exec(ctx, sql); err != nil {
-					migrateErr = errors.Wrapf(err, "could not execute migration '%s'", sql)
-					return
-				}
-			}
-		})
-		if migrateErr != nil {
-			return nil, errors.WithStack(migrateErr)
+		if err := migrate(ctx); err != nil {
+			return nil, errors.WithStack(err)
 		}
 
 		return pool, nil

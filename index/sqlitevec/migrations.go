@@ -105,7 +105,7 @@ func v2Statements(vectorSize int) []string {
 // unpartitioned embeddings_vec table) is migrated in place: the existing
 // vector blobs are copied — not recomputed — into the partitioned table, one
 // row per (chunk, collection), then the old table is dropped.
-func upgradeSchema(conn *sqlite3.Conn, vectorSize int) error {
+func upgradeSchema(conn *sqlite3.Conn, vectorSize int) (err error) {
 	version, err := getMetadata(conn, "schema_version")
 	if err != nil {
 		return errors.WithStack(err)
@@ -120,6 +120,15 @@ func upgradeSchema(conn *sqlite3.Conn, vectorSize int) error {
 		}
 		return nil
 	}
+
+	// All or nothing: a failed upgrade leaves nothing behind. The write lock is
+	// taken before looking for the former table, so that of two processes
+	// upgrading the same index, the second has nothing left to copy.
+	tx, err := conn.BeginImmediate()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer tx.End(&err)
 
 	hasV1, err := tableExists(conn, "embeddings_vec")
 	if err != nil {
@@ -136,6 +145,10 @@ func upgradeSchema(conn *sqlite3.Conn, vectorSize int) error {
 		// One map row per (chunk, collection); chunks without any collection
 		// land in the '' partition.
 		copyStatements := []string{
+			// The upgrade was not always a transaction: one that was interrupted
+			// may have left a part of the copy.
+			"DELETE FROM embeddings_vec_map;",
+			"DELETE FROM embeddings_vec2;",
 			`
 				INSERT INTO embeddings_vec_map (embeddings_id, collection_id)
 				SELECT e.id, ec.collection_id
