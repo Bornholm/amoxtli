@@ -68,3 +68,47 @@ func TestFailedUpgradeLeavesNothing(t *testing.T) {
 		t.Errorf("the former vectors are gone: %v, %+v", exists, err)
 	}
 }
+
+// Before the upgrade was a transaction, an interrupted one left a part of the
+// copy next to the former table.
+func TestUpgradeStartsOverAfterAnInterruptedOne(t *testing.T) {
+	conn, err := sqlite3.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+	defer conn.Close()
+
+	statements := append([]string{
+		`CREATE TABLE embeddings ( id INTEGER NOT NULL PRIMARY KEY, source TEXT, section_id TEXT, chunk_index INTEGER DEFAULT 0 );`,
+		`CREATE TABLE embeddings_collections ( embeddings_id INTEGER, collection_id TEXT NOT NULL );`,
+		`CREATE VIRTUAL TABLE embeddings_vec USING vec0(embedding float[4]);`,
+		`INSERT INTO embeddings (id, source, section_id) VALUES (1, 'mem://a', 'a');`,
+		`INSERT INTO embeddings_vec (rowid, embedding) VALUES (1, '[1, 0, 0, 0]');`,
+	}, v2Statements(4)...)
+	statements = append(statements,
+		`INSERT INTO embeddings_vec_map (embeddings_id, collection_id) VALUES (1, '');`,
+		`INSERT INTO embeddings_vec2 (rowid, embedding, collection_id) VALUES (1, '[1, 0, 0, 0]', '');`,
+	)
+	for _, sql := range statements {
+		if err := conn.Exec(sql); err != nil {
+			t.Fatalf("%s: %+v", sql, errors.WithStack(err))
+		}
+	}
+
+	if _, err := createGetConn(conn, "model", 4)(context.Background()); err != nil {
+		t.Fatalf("%+v", err)
+	}
+
+	for _, table := range []string{"embeddings_vec_map", "embeddings_vec2"} {
+		stmt, _, err := conn.Prepare("SELECT count(*) FROM " + table)
+		if err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+		if stmt.Step(); stmt.ColumnInt(0) != 1 {
+			t.Errorf("%s: got %d rows, want 1", table, stmt.ColumnInt(0))
+		}
+		if err := stmt.Close(); err != nil {
+			t.Fatalf("%+v", errors.WithStack(err))
+		}
+	}
+}

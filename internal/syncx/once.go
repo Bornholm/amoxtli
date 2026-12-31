@@ -26,7 +26,7 @@ func OnceSuccess(fn func(ctx context.Context) error) func(ctx context.Context) e
 		select {
 		case lock <- struct{}{}:
 		case <-ctx.Done():
-			return errors.WithStack(ctx.Err())
+			return errors.Wrap(ctx.Err(), "stopped waiting for an initialization in progress")
 		}
 		defer func() { <-lock }()
 

@@ -121,9 +121,9 @@ func upgradeSchema(conn *sqlite3.Conn, vectorSize int) (err error) {
 		return nil
 	}
 
-	// All or nothing: the copy below cannot start over on what a failed upgrade
-	// has left. The write lock comes first, so that of two processes opening the
-	// same index, the second finds it upgraded.
+	// All or nothing: a failed upgrade leaves nothing behind. The write lock is
+	// taken before looking for the former table, so that of two processes
+	// upgrading the same index, the second has nothing left to copy.
 	tx, err := conn.BeginImmediate()
 	if err != nil {
 		return errors.WithStack(err)
@@ -145,6 +145,10 @@ func upgradeSchema(conn *sqlite3.Conn, vectorSize int) (err error) {
 		// One map row per (chunk, collection); chunks without any collection
 		// land in the '' partition.
 		copyStatements := []string{
+			// The upgrade was not always a transaction: one that was interrupted
+			// may have left a part of the copy.
+			"DELETE FROM embeddings_vec_map;",
+			"DELETE FROM embeddings_vec2;",
 			`
 				INSERT INTO embeddings_vec_map (embeddings_id, collection_id)
 				SELECT e.id, ec.collection_id
