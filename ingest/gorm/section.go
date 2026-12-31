@@ -15,11 +15,14 @@ type Section struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 
+	// Both references are indexed: deleting a document deletes its sections in
+	// cascade, and each of them looks for its own children. Without an index, each
+	// search reads the whole table while the transaction holds the write lock.
 	Document   *Document
-	DocumentID string
+	DocumentID string `gorm:"index"`
 
 	Parent   *Section
-	ParentID *string
+	ParentID *string `gorm:"index"`
 
 	// Fixed: Self-referencing relationship should only use ParentID as foreign key
 	// ParentID references the ID field of the same Section table
