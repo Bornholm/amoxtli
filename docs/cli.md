@@ -13,6 +13,18 @@ go install github.com/bornholm/amoxtli/cmd/amoxtli@latest
 make build   # produit dist/amoxtli
 ```
 
+Sur Arch Linux et ses dérivées, le paquet
+[`amoxtli-bin`](https://aur.archlinux.org/packages/amoxtli-bin) de l'AUR installe
+le binaire publié et les complétions du shell :
+
+```bash
+yay -S amoxtli-bin
+```
+
+Les [versions publiées](https://github.com/bornholm/amoxtli/releases) comprennent
+aussi des archives pour Linux, macOS et Windows, et des paquets `.deb` et
+`.pkg.tar.zst`.
+
 ## Espace de travail
 
 `amoxtli init` crée dans le répertoire courant :
