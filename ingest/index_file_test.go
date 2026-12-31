@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bornholm/amoxtli/convert/native"
 	"github.com/bornholm/amoxtli/markdown/imagetext"
 	"github.com/bornholm/amoxtli/model"
 	"github.com/bornholm/amoxtli/sourcecode"
@@ -143,6 +144,27 @@ func TestIndexFileHandlerMarkdownUnchanged(t *testing.T) {
 
 	if e, g := "notes", metadata["topic"]; e != g {
 		t.Errorf("metadata[\"topic\"]: expected '%s', got '%v'", e, g)
+	}
+}
+
+// A file whose extension is in capitals is converted as well.
+func TestIndexFileHandlerExtensionInCapitals(t *testing.T) {
+	store := &handlerStore{}
+	handler := NewIndexFileHandler(store, native.NewConverter(), &stubIndex{}, 250)
+
+	staged := filepath.Join(t.TempDir(), "file.TXT")
+	if err := os.WriteFile(staged, []byte("Slate covers the roof.\n"), 0o600); err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+
+	events := make(chan task.Event, 128)
+	tsk := NewIndexFileTask(staged, "ROOF.TXT", "etag", &url.URL{Scheme: "file", Path: "/ROOF.TXT"}, []model.CollectionID{"default"}, nil)
+	if err := handler.Handle(context.Background(), tsk, events); err != nil {
+		t.Fatalf("%+v", errors.WithStack(err))
+	}
+
+	if len(store.saved) != 1 {
+		t.Fatalf("expected one saved document, got %d", len(store.saved))
 	}
 }
 

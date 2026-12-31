@@ -456,6 +456,7 @@ type DecompositionConfig struct {
 type ConverterConfig struct {
 	Pandoc      PandocConfig          `yaml:"pandoc"`
 	LibreOffice LibreOfficeConfig     `yaml:"libreoffice"`
+	Native      NativeConfig          `yaml:"native"`
 	GenAI       GenAIConverterConfig  `yaml:"genai"`
 	Vision      VisionConverterConfig `yaml:"vision"`
 }
@@ -530,6 +531,13 @@ type LibreOfficeConfig struct {
 	Enabled Toggle `yaml:"enabled"`
 }
 
+type NativeConfig struct {
+	// Enabled accepts true, false or "auto"; auto enables the native converter,
+	// which needs no binary. It comes last: pandoc and LibreOffice keep the
+	// extensions they share with it, .txt and .doc.
+	Enabled Toggle `yaml:"enabled"`
+}
+
 type GenAIConverterConfig struct {
 	// Enabled turns on the GenAI (OCR/LLM) converter. It is opt-in: a DSN and
 	// at least one extension are required.
@@ -599,6 +607,9 @@ func Default() *Config {
 				Enabled: ToggleAuto,
 			},
 			LibreOffice: LibreOfficeConfig{
+				Enabled: ToggleAuto,
+			},
+			Native: NativeConfig{
 				Enabled: ToggleAuto,
 			},
 		},

@@ -5,7 +5,7 @@
 Bibliothèque Go pour ingérer des fichiers et y faire de la recherche documentaire, avec plusieurs backends d'index au choix.
 
 - **Recherche**: plein-texte ([bleve](https://github.com/blevesearch/bleve)), vectorielle ([sqlite-vec](https://github.com/asg017/sqlite-vec)) ou hybride PostgreSQL ([pgvector](https://github.com/pgvector/pgvector) + FTS natif). Les résultats de plusieurs index sont fusionnés par Reciprocal Rank Fusion pondérée.
-- **Ingestion**: conversion de fichiers (pandoc, LibreOffice, OCR/LLM), découpage des documents markdown en sections.
+- **Ingestion**: conversion de fichiers (tableurs et `.doc` sans binaire externe, pandoc, LibreOffice, OCR/LLM), découpage des documents markdown en sections.
 - **Code source**: indexation déclaration par déclaration via [tree-sitter](https://github.com/tree-sitter/tree-sitter) en pur Go (Go, JS/TS, Python, PHP…).
 - **Images**: description par LLM vision, fichiers autonomes comme images embarquées, stockage adressé par contenu et réaffichage via MCP.
 - **Qualité et exploitation**: grounding (récupération vérifiée), sauvegarde et restauration des index.
@@ -85,7 +85,7 @@ Voir [docs/cli.md](docs/cli.md) pour la configuration (`config.yaml`, interpolat
 - [Grounding (récupération vérifiée)](docs/grounding.md) — `CheckGrounding`, `SearchIterative`, décomposition, re-retrieval itératif et modes d'application (`demote` par défaut / `filter`)
 - [Backend SQLite](docs/sqlite.md) — déploiement local par fichiers (sqlite-vec, build WASM embarqué, versions épinglées)
 - [Backend PostgreSQL](docs/postgres.md) — déploiement entièrement PostgreSQL (FTS + pgvector, fusion RRF)
-- [Convertisseurs de fichiers](docs/converters.md) — pandoc, LibreOffice, OCR/LLM
+- [Convertisseurs de fichiers](docs/converters.md) — natif, pandoc, LibreOffice, OCR/LLM
 - [Indexation des images](docs/images.md) — description par LLM vision, images embarquées, coûts et cache, choix du modèle, garde-fous, réaffichage par un agent (blob store + MCP `fetch_image`)
 - [Indexation de code source](docs/source-code.md) — tree-sitter pur Go, `WithSourceCode`, recherche croisée doc ↔ code, build tags
 - [Ontologie](docs/ontology.md) — faits datés extraits des documents, et leur interrogation (expérimental)

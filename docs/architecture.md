@@ -15,7 +15,7 @@
 | `markdown` | Parsing/chunking markdown en sections |
 | `internal/cdc` | Découpage défini par le contenu (sections markdown, chunks des sections trop longues) : une modification ne déplace que les coupures voisines |
 | `sourcecode` | Parsing/chunking de code source en sections par déclaration (tree-sitter pur Go, métadonnées `type=code` / `language=<nom>`) |
-| `convert` | Conversion de fichiers vers markdown (`pandoc`, `libreoffice`, `genai`, `vision`) |
+| `convert` | Conversion de fichiers vers markdown (`pandoc`, `libreoffice`, `native`, `genai`, `vision`) |
 | `vision` | Description d'images par LLM vision (`Describer`) + cache de descriptions indexé par contenu |
 | `markdown/imagetext` | Enrichissement des images embarquées : description insérée par réécriture des octets source, inlining des médias locaux |
 | `blob` / `blob/fs` / `blob/gorm` | Stockage des images adressé par contenu (`amoxtli://images/<hash>`) : interface + backend fichiers et backend base (SQLite/PostgreSQL), suite de conformance partagée (`blob/testsuite`) |
@@ -422,7 +422,7 @@ fichier                                                          progression
   ├─ .md natif ─────────────────────────────────────────────┐        0.05
   ├─ code source (.go, .py…) ──────────────► sourcecode.Parse│        0.05
   └─ autre ──► convert.Routed ──► markdown ─────────────────┤        0.01 → 0.05
-               (vision, genai, pandoc, libreoffice)         │
+               (vision, genai, pandoc, libreoffice, native) │
                                                             ▼
                                     imagetext.Enrich (facultatif)  0.05 → 0.10
                                     description des images
