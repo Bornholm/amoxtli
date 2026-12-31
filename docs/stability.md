@@ -121,6 +121,19 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   reconnaître : « plan de charge » passe pour du norvégien, et « de » est alors
   cherché. Indiquez les langues du corpus avec `bleve.WithLanguages("fr", "en")`,
   ou `index.fulltext.languages` pour la CLI.
+- **Texte des documents indexés de nouveau.** `SetDocumentCollections`, `Reindex`
+  et `Restore` donnent maintenant aux index le même texte que la première
+  indexation. Ils leur donnaient le Markdown tel qu'il est enregistré : les
+  données des images intégrées (`data:`) devenaient cherchables, et les
+  embeddings des sections avec un tableau étaient recalculés malgré le cache.
+  Les documents déjà passés par une de ces opérations gardent ce texte dans les
+  index jusqu'à la prochaine réindexation, qui recalcule les embeddings absents
+  du cache. Le code source n'est pas concerné.
+- **Fin des tableaux dans `markdown.Parse`.** Une section qui se termine par un
+  tableau comprend maintenant la barre qui ferme sa dernière ligne. Les coupures
+  ne changent pas de place, mais une section coupée au milieu d'un tableau ne
+  commence plus par cette barre : son embedding est recalculé quand le document
+  est analysé de nouveau.
 
 ## Contraintes de dépendances
 

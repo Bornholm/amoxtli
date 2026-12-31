@@ -15,6 +15,7 @@ import (
 	"github.com/bornholm/amoxtli/blob"
 	"github.com/bornholm/amoxtli/index/pipeline"
 	"github.com/bornholm/amoxtli/ingest"
+	"github.com/bornholm/amoxtli/internal/indexable"
 	"github.com/bornholm/amoxtli/internal/stagectx"
 	"github.com/bornholm/amoxtli/llmx"
 	"github.com/bornholm/amoxtli/markdown/imagetext"
@@ -747,6 +748,10 @@ func (c *Codex) restoreIndexes(ctx context.Context) error {
 	}
 
 	if err := ingest.WalkDocuments(ctx, c.store, nil, func(doc model.PersistedDocument) error {
+		doc, err := indexable.Document(doc)
+		if err != nil {
+			return errors.WithStack(err)
+		}
 		if batch = append(batch, doc); len(batch) < restoreBatchSize {
 			return nil
 		}
