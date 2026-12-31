@@ -19,7 +19,7 @@ type Converter struct {
 
 // Convert implements convert.Converter.
 func (f *Converter) Convert(ctx context.Context, filename string, r io.Reader) (io.ReadCloser, error) {
-	if filepath.Ext(filename) != ".doc" {
+	if !strings.EqualFold(filepath.Ext(filename), ".doc") {
 		return f.pandoc.Convert(ctx, filename, r)
 	}
 

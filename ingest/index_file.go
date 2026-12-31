@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -387,7 +388,7 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 					return errors.WithStack(err)
 				}
 
-				ext := filepath.Ext(indexFileTask.originalName)
+				ext := strings.ToLower(filepath.Ext(indexFileTask.originalName))
 				if ext == ".md" || h.isSourceCode(ext) || h.fileConverter == nil {
 					// The handle is the reader of the next step, which closes it.
 					reader = file
@@ -431,7 +432,7 @@ func (h *IndexFileHandler) Handle(ctx context.Context, tsk task.Task, events cha
 					return errors.WithStack(err)
 				}
 
-				ext := filepath.Ext(indexFileTask.originalName)
+				ext := strings.ToLower(filepath.Ext(indexFileTask.originalName))
 
 				// Images are described on the markdown source, before parsing:
 				// source files are excluded, they never go through markdown.

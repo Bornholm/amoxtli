@@ -10,6 +10,7 @@ import (
 	"github.com/bornholm/amoxtli/convert"
 	convgenai "github.com/bornholm/amoxtli/convert/genai"
 	"github.com/bornholm/amoxtli/convert/libreoffice"
+	"github.com/bornholm/amoxtli/convert/native"
 	"github.com/bornholm/amoxtli/convert/pandoc"
 	convvision "github.com/bornholm/amoxtli/convert/vision"
 	gormStore "github.com/bornholm/amoxtli/ingest/gorm"
@@ -33,7 +34,7 @@ import (
 // an image extension explicitly routed to a vision model must win over the
 // same extension listed under converter.genai — then the GenAI converter
 // routed to its explicitly configured extensions, then the pandoc or
-// LibreOffice base converter.
+// LibreOffice base converter, which keep the images, then the native one.
 func newFileConverter(ctx context.Context, cfg *config.Config, describer vision.Describer, blobs blob.Store) (convert.Converter, error) {
 	var converters []convert.Converter
 
@@ -60,6 +61,10 @@ func newFileConverter(ctx context.Context, cfg *config.Config, describer vision.
 	}
 	if base != nil {
 		converters = append(converters, base)
+	}
+
+	if cfg.Converter.Native.Enabled.Resolve(true) {
+		converters = append(converters, native.NewConverter())
 	}
 
 	if len(converters) == 0 {

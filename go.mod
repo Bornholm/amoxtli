@@ -23,6 +23,7 @@ require (
 	github.com/ncruces/go-sqlite3/gormlite v0.20.3
 	github.com/odvcencio/gotreesitter v0.38.0
 	github.com/pkg/errors v0.9.1
+	github.com/richardlehane/mscfb v1.0.10
 	github.com/rs/xid v1.6.0
 	github.com/spf13/cobra v1.10.2
 	github.com/testcontainers/testcontainers-go v0.37.0
@@ -120,6 +121,7 @@ require (
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/power-devops/perfstat v0.0.0-20210106213030-5aafc221ea8c // indirect
 	github.com/revrost/go-openrouter v1.6.0 // indirect
+	github.com/richardlehane/msoleps v1.0.3 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/shirou/gopsutil/v4 v4.25.1 // indirect

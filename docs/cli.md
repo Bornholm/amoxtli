@@ -141,17 +141,21 @@ un dépôt cloné.
 ### Convertisseurs de fichiers
 
 Sans convertisseur, seul le `.md` est indexable. La section `converter` en
-active trois, tous routés par extension :
+active quatre, tous routés par extension :
 
 | Convertisseur | Formats | Activation |
 |---|---|---|
 | `pandoc` | `.docx .rtf .odt .md .rst .epub .html .tex .txt` | `auto` = binaire `pandoc` présent |
 | `libreoffice` | pandoc **+ `.doc`** | `auto` = binaires `libreoffice` **et** `pandoc` présents ; remplace le pandoc autonome |
+| `native` | `.xlsx .xlsm .ods .xls .doc .txt` | `auto` = toujours, aucun binaire requis ; laisse `.doc` et `.txt` aux deux précédents quand ils sont actifs |
 | `genai` | extensions configurées (OCR/LLM : PDF, images…) | opt-in explicite : `enabled: true` + `dsn` + `extensions` |
 
 Le convertisseur `genai` utilise un DSN d'extraction distinct du client chat :
 `mistral://?apiKey=${MISTRAL_API_KEY}` ou `marker://host:port`. Ses extensions
-sont prioritaires sur pandoc/libreoffice en cas de recouvrement.
+sont prioritaires sur les autres convertisseurs en cas de recouvrement.
+
+`converter.native.enabled: false` laisse les tableurs hors de l'index. Voir
+[converters.md](converters.md) pour ce que le convertisseur natif lit.
 
 ### Images
 

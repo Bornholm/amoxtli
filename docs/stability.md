@@ -134,6 +134,14 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   ne changent pas de place, mais une section coupée entre deux lignes d'un
   tableau ne commence plus par cette barre : son embedding est recalculé quand le
   document est analysé de nouveau.
+- **Tableurs dans la CLI.** `add` et `sync` indexent maintenant les `.xlsx`,
+  `.xlsm`, `.ods` et `.xls`, qu'ils ignoraient, et les `.doc` et `.txt` même sans
+  pandoc ni LibreOffice. Le premier `sync` après la mise à jour les ajoute donc à
+  l'index, et calcule leurs embeddings. `converter.native.enabled: false`, ou une
+  règle dans `.amoxtlignore`, l'évite. La bibliothèque ne change rien sans
+  `convert/native`.
+- **Extensions en majuscules.** Un fichier comme `RAPPORT.DOCX` était retenu par
+  `sync`, puis échouait à l'indexation. Il est maintenant converti.
 
 ## Contraintes de dépendances
 

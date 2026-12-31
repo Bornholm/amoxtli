@@ -162,7 +162,7 @@ retrieval:
 
 converter:
   # File conversion to markdown. "auto" enables pandoc when the binary is in
-  # the PATH; without it only .md files can be indexed.
+  # the PATH.
   # Supported: .docx .rtf .odt .md .rst .epub .html .tex .txt
   pandoc:
     enabled: auto
@@ -170,6 +170,12 @@ converter:
   # both the libreoffice and pandoc binaries are present; it supersedes the
   # standalone pandoc converter above.
   libreoffice:
+    enabled: auto
+  # Native converter: spreadsheets, and the .doc and .txt files that the two
+  # above do not take. It needs no binary, so "auto" enables it. It reads the
+  # text only, without the images.
+  # Supported: .xlsx .xlsm .ods .xls .doc .txt
+  native:
     enabled: auto
   # GenAI (OCR/LLM) converter for formats pandoc cannot read (PDF, images...).
   # Opt-in: set a DSN and the extensions to route to it.

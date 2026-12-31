@@ -5,6 +5,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/pkg/errors"
 )
@@ -16,7 +17,7 @@ type Routed struct {
 
 // Convert implements Converter.
 func (c *Routed) Convert(ctx context.Context, filename string, r io.Reader) (io.ReadCloser, error) {
-	ext := filepath.Ext(filename)
+	ext := strings.ToLower(filepath.Ext(filename))
 	for _, c := range c.converters {
 		if !slices.Contains(c.SupportedExtensions(), ext) {
 			continue
