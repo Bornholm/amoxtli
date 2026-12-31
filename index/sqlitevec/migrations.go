@@ -105,7 +105,7 @@ func v2Statements(vectorSize int) []string {
 // unpartitioned embeddings_vec table) is migrated in place: the existing
 // vector blobs are copied — not recomputed — into the partitioned table, one
 // row per (chunk, collection), then the old table is dropped.
-func upgradeSchema(conn *sqlite3.Conn, vectorSize int) error {
+func upgradeSchema(conn *sqlite3.Conn, vectorSize int) (err error) {
 	version, err := getMetadata(conn, "schema_version")
 	if err != nil {
 		return errors.WithStack(err)
@@ -120,6 +120,15 @@ func upgradeSchema(conn *sqlite3.Conn, vectorSize int) error {
 		}
 		return nil
 	}
+
+	// All or nothing: the copy below cannot start over on what a failed upgrade
+	// has left. The write lock comes first, so that of two processes opening the
+	// same index, the second finds it upgraded.
+	tx, err := conn.BeginImmediate()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer tx.End(&err)
 
 	hasV1, err := tableExists(conn, "embeddings_vec")
 	if err != nil {
