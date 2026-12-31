@@ -975,7 +975,7 @@ func (m *Manager) Reindex(ctx context.Context) (task.ID, error) {
 func (m *Manager) RegisterHandlers(runner task.Runner) {
 	runner.RegisterTask(TaskTypeIndexFile, m.newIndexFileHandler())
 	runner.RegisterTask(TaskTypeCleanup, NewCleanupHandler(m.index, m.Store, WithCleanupBlobStore(m.blobs)))
-	runner.RegisterTask(TaskTypeReindex, NewReindexHandler(m.Store, m.index, m.maxWordPerSection, WithReindexHandlerFacts(m.facts)))
+	runner.RegisterTask(TaskTypeReindex, NewReindexHandler(m.Store, m.index, m.maxWordPerSection, WithReindexHandlerFacts(m.facts), WithReindexHandlerSourceCode(m.sourceCode)))
 
 	if persistent, ok := runner.(task.PersistentRunner); ok {
 		persistent.RegisterFactory(TaskTypeIndexFile, IndexFileTaskFactory)

@@ -298,7 +298,7 @@ func Parse(data []byte, funcs ...OptionFunc) (*Document, error) {
 				previousBlock = block
 			}
 
-			if cell, isCell := n.(*extast.TableCell); isCell && cell.NextSibling() == nil {
+			if cell, isCell := n.(*extast.TableCell); isCell && isLastCell(cell) {
 				if closed := closeTableRow(data, end); closed > end {
 					rowEnds[end] = closed
 				}
@@ -338,6 +338,14 @@ func Parse(data []byte, funcs ...OptionFunc) (*Document, error) {
 	document.sections = pruneRedundant(document.sections, nil)
 
 	return document, nil
+}
+
+// isLastCell tells whether a cell is the last one written in its row. The parser
+// fills the rows shorter than the header with cells that have no lines.
+func isLastCell(cell *extast.TableCell) bool {
+	next := cell.NextSibling()
+
+	return next == nil || next.Lines().Len() == 0
 }
 
 // closeTableRows moves the bounds of the sections past the bar closing a table

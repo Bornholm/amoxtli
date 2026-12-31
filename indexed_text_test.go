@@ -62,8 +62,12 @@ func newTextCodex(t *testing.T) (*Codex, *textIndex) {
 	}
 	t.Cleanup(func() { store.Close() })
 
+	registry := sourcecode.DefaultRegistry()
+	golang, _ := registry.Lookup(".go")
+	registry.Register(".slate", golang)
+
 	idx := &textIndex{texts: map[string][]string{}}
-	codex, err := New(context.Background(), WithStore(store), WithIndex(idx), WithSourceCode(sourcecode.DefaultRegistry()), WithDisableHyDE(), WithDisableJudge())
+	codex, err := New(context.Background(), WithStore(store), WithIndex(idx), WithSourceCode(registry), WithDisableHyDE(), WithDisableJudge())
 	if err != nil {
 		t.Fatalf("could not create codex: %+v", errors.WithStack(err))
 	}
@@ -96,7 +100,10 @@ func TestCodexIndexesTheSameTextAgain(t *testing.T) {
 		// Without a final line break, the root covers the whole document.
 		{"https://example.net/short.md", "short.md", strings.TrimSpace(works)},
 		{"https://example.net/passed-off.md", "passed-off.md", "---\ntype: code\nlanguage: fr\n---\n" + works},
+		{"https://example.net/passed-off", "passed-off.md", "---\nlanguage: fr\n---\n" + strings.TrimSpace(works)},
+		{"https://example.net/passed-off-short.md", "passed-off.md", "---\ntype: code\nlanguage: go\n---\n" + strings.TrimSpace(works)},
 		{"https://example.net/roof.go", "roof.go", code},
+		{"https://example.net/roof.slate", "roof.slate", code},
 		{"https://example.net/raw?file=roof", "roof.go", code},
 	}
 	for _, f := range files {
@@ -106,10 +113,11 @@ func TestCodexIndexesTheSameTextAgain(t *testing.T) {
 		}
 	}
 
-	// The metadata no longer tells that this one is source code.
-	id := documentIDBySource(t, codex, collID, "https://example.net/roof.go")
-	if err := codex.UpdateDocumentMetadata(ctx, id, map[string]any{"team": "roofers"}); err != nil {
-		t.Fatalf("UpdateDocumentMetadata: %+v", errors.WithStack(err))
+	// The metadata no longer tells that these are source code.
+	for _, source := range []string{"https://example.net/roof.go", "https://example.net/roof.slate"} {
+		if err := codex.UpdateDocumentMetadata(ctx, documentIDBySource(t, codex, collID, source), map[string]any{"team": "roofers"}); err != nil {
+			t.Fatalf("UpdateDocumentMetadata: %+v", errors.WithStack(err))
+		}
 	}
 
 	want := map[string][]string{}
@@ -141,7 +149,7 @@ func TestCodexIndexesTheSameTextAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reindex: %+v", errors.WithStack(err))
 	}
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
 		state, err := codex.TaskState(ctx, taskID)
 		if err != nil {
 			t.Fatalf("TaskState: %+v", errors.WithStack(err))

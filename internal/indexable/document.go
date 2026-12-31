@@ -3,7 +3,8 @@
 package indexable
 
 import (
-	"path/filepath"
+	"path"
+	"strings"
 
 	"github.com/bornholm/amoxtli/markdown"
 	"github.com/bornholm/amoxtli/model"
@@ -15,9 +16,10 @@ import (
 // of a Markdown document as they were written, while markdown.Parse renders
 // them: without the images they embed, and with the columns of their tables
 // aligned. Indexing the former would make the data of the images searchable,
-// and miss the embeddings cache. Source code is returned untouched.
-func Document(doc model.PersistedDocument) (model.PersistedDocument, error) {
-	code, err := isSourceCode(doc)
+// and miss the embeddings cache. Source code is returned untouched; registry
+// holds its languages besides the built-in ones, and may be nil.
+func Document(doc model.PersistedDocument, registry *sourcecode.Registry) (model.PersistedDocument, error) {
+	code, err := isSourceCode(doc, registry)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -29,9 +31,9 @@ func Document(doc model.PersistedDocument) (model.PersistedDocument, error) {
 }
 
 // isSourceCode tells whether sourcecode.Parse made the document. Rendering
-// source code as Markdown would garble it, and the metadata saying what it is
-// may have been replaced since, so its source counts too.
-func isSourceCode(doc model.PersistedDocument) (bool, error) {
+// source code as Markdown would garble it. Nothing in a store says it for
+// sure: its metadata may have been replaced since, so its source counts too.
+func isSourceCode(doc model.PersistedDocument, registry *sourcecode.Registry) (bool, error) {
 	content, err := doc.Content()
 	if err != nil {
 		return false, errors.WithStack(err)
@@ -44,20 +46,43 @@ func isSourceCode(doc model.PersistedDocument) (bool, error) {
 		return false, nil
 	}
 
+	// The registry may have changed since the document was indexed.
+	registries := []*sourcecode.Registry{sourcecode.DefaultRegistry()}
+	if registry != nil {
+		registries = append(registries, registry)
+	}
+
+	if source := doc.Source(); source != nil {
+		ext := strings.ToLower(path.Ext(source.Path))
+		for _, r := range registries {
+			if _, known := r.Lookup(ext); known {
+				return true, nil
+			}
+		}
+		if ext == ".md" || ext == ".markdown" {
+			return false, nil
+		}
+	}
+
 	metadata := model.Metadata(doc)
-	if metadata["type"] == "code" || metadata["language"] != nil {
+	if metadata["type"] == "code" {
 		return true, nil
 	}
 
-	source := doc.Source()
-	if source == nil {
-		return false, nil
+	// The key also tells the language of a text, such as "fr".
+	for _, r := range registries {
+		for _, ext := range r.SupportedExtensions() {
+			if language, _ := r.Lookup(ext); metadata["language"] == language.Name {
+				return true, nil
+			}
+		}
 	}
-	_, known := sourcecode.DefaultRegistry().Lookup(filepath.Ext(source.Path))
 
-	return known, nil
+	return false, nil
 }
 
+// document gives rendered sections. Its content and its chunks stay the ones of
+// the store, which the bounds of the sections refer to.
 type document struct {
 	model.PersistedDocument
 }

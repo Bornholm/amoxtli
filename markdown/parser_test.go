@@ -438,6 +438,7 @@ func TestParseClosesTableRows(t *testing.T) {
 		"# T\n\n" + table + "| x | y |\n":           "| x | y |",
 		"# T\n\n" + table + "| x | [y](z)  | \t\n":  "| x | [y](z)  |",
 		"# T\n\n" + table + "| x | y\n":             "| x | y",
+		"# T\n\n" + table + "| x |\n":               "| x |",
 		"# T\n\n" + table + "| x | |\n":             "| x | |",
 		"# T\n\n" + table + "| x | y |\n\n# U\n\nz": "| x | y |",
 	} {

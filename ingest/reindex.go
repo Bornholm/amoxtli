@@ -8,6 +8,7 @@ import (
 	"github.com/bornholm/amoxtli/index"
 	"github.com/bornholm/amoxtli/internal/indexable"
 	"github.com/bornholm/amoxtli/model"
+	"github.com/bornholm/amoxtli/sourcecode"
 	"github.com/bornholm/amoxtli/task"
 	"github.com/pkg/errors"
 )
@@ -93,6 +94,7 @@ type ReindexHandler struct {
 	index             index.Index
 	maxWordPerSection int
 	facts             *Facts
+	sourceCode        *sourcecode.Registry
 }
 
 // ReindexHandlerOptionFunc configures a ReindexHandler.
@@ -103,6 +105,14 @@ type ReindexHandlerOptionFunc func(h *ReindexHandler)
 func WithReindexHandlerFacts(facts *Facts) ReindexHandlerOptionFunc {
 	return func(h *ReindexHandler) {
 		h.facts = facts
+	}
+}
+
+// WithReindexHandlerSourceCode tells the languages of the source code the store
+// may hold, besides the built-in ones.
+func WithReindexHandlerSourceCode(registry *sourcecode.Registry) ReindexHandlerOptionFunc {
+	return func(h *ReindexHandler) {
+		h.sourceCode = registry
 	}
 }
 
@@ -217,7 +227,7 @@ func (h *ReindexHandler) Handle(ctx context.Context, tsk task.Task, events chan 
 
 	err = WalkDocuments(ctx, h.store, collections, func(doc model.PersistedDocument) error {
 		// Re-index the document (documents already have their collections from the store)
-		if indexed, err := indexable.Document(doc); err != nil {
+		if indexed, err := indexable.Document(doc, h.sourceCode); err != nil {
 			slog.ErrorContext(ctx, "could not read document", slog.Any("error", errors.WithStack(err)))
 		} else if err := h.index.Index(ctx, indexed); err != nil {
 			slog.ErrorContext(ctx, "could not index document", slog.Any("error", errors.WithStack(err)))

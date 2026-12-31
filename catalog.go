@@ -228,7 +228,7 @@ func (c *Codex) SetDocumentCollections(ctx context.Context, id model.DocumentID,
 		}
 	}
 
-	document, err = indexable.Document(document)
+	document, err = indexable.Document(document, c.sourceCode)
 	if err != nil {
 		return errors.WithStack(err)
 	}

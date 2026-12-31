@@ -131,9 +131,9 @@ Ne font **pas** partie de la surface stable et peuvent changer à tout moment :
   du cache. Le code source n'est pas concerné.
 - **Fin des tableaux dans `markdown.Parse`.** Une section qui se termine par un
   tableau comprend maintenant la barre qui ferme sa dernière ligne. Les coupures
-  ne changent pas de place, mais une section coupée au milieu d'un tableau ne
-  commence plus par cette barre : son embedding est recalculé quand le document
-  est analysé de nouveau.
+  ne changent pas de place, mais une section coupée entre deux lignes d'un
+  tableau ne commence plus par cette barre : son embedding est recalculé quand le
+  document est analysé de nouveau.
 
 ## Contraintes de dépendances
 
