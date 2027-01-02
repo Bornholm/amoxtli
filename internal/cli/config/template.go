@@ -126,9 +126,11 @@ retrieval:
   # recall — for short-list RAG).
   grounding_mode: demote
   # Prompt budget (in words) for the LLM retrieval stages (reranker, judge,
-  # evidence evaluator). Words are a coarse proxy for tokens (~1.8 tokens/word),
-  # so keep this well under your chat endpoint's context window. 0 uses the
-  # built-in default (8000, ~14k tokens). Lower it for smaller context windows.
+  # evidence evaluator). Words are a coarse proxy for tokens (1.8 to 3 tokens
+  # per word, tables, code and section identifiers weighing the most), so keep
+  # this well under your chat endpoint's context window. 0 uses the built-in
+  # default (8000, 14k to 24k tokens). Lower it for smaller context windows, or
+  # for faster searches.
   max_total_words: 0
   # Per-section cap (in words) inside those prompts, on top of max_total_words:
   # relevance is almost always judgeable from the beginning of a section. 0 uses

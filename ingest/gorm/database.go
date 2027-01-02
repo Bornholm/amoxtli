@@ -17,7 +17,11 @@ func createGetDatabase(db *gorm.DB, models ...any) func(ctx context.Context) (*g
 			return errors.WithStack(err)
 		}
 
-		return errors.WithStack(db.AutoMigrate(models...))
+		if err := db.AutoMigrate(models...); err != nil {
+			return errors.WithStack(err)
+		}
+
+		return errors.WithStack(indexMetadata(db))
 	})
 
 	return func(ctx context.Context) (*gorm.DB, error) {
@@ -27,4 +31,19 @@ func createGetDatabase(db *gorm.DB, models ...any) func(ctx context.Context) (*g
 
 		return db, nil
 	}
+}
+
+// indexMetadata gives SQLite a way to read the metadata of every document
+// without their content. SQLite stores the columns of a row one after the other,
+// metadata last: reading it from the table goes through the whole content. The
+// index holds a copy of it.
+//
+// PostgreSQL does not need it, as it stores large values out of the row, and
+// limits the size of an index entry.
+func indexMetadata(db *gorm.DB) error {
+	if db.Name() != "sqlite" {
+		return nil
+	}
+
+	return errors.WithStack(db.Exec("CREATE INDEX IF NOT EXISTS idx_documents_id_metadata ON documents (id, metadata)").Error)
 }

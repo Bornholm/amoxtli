@@ -279,12 +279,34 @@ func (s *Store) ListCollectionLanguages(ctx context.Context, ids []model.Collect
 	return codes, nil
 }
 
+// metadataQuery selects the ID and the metadata of the documents of the given
+// collections, or of the whole corpus when ids is empty.
+func metadataQuery(db *gorm.DB, ids []model.CollectionID) *gorm.DB {
+	query := db.Model(&Document{}).
+		Select("documents.id, documents.metadata").
+		Where("documents.metadata IS NOT NULL")
+
+	if len(ids) == 0 {
+		return query
+	}
+
+	collectionIDs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		collectionIDs = append(collectionIDs, string(id))
+	}
+
+	return query.
+		Joins("JOIN documents_collections ON documents_collections.document_id = documents.id").
+		Where("documents_collections.collection_id IN ?", collectionIDs)
+}
+
 // countLanguages counts the documents per detected natural language over the
 // given collections, or over the whole corpus when ids is empty.
 //
 // The tally is computed in Go over the metadata blobs rather than pushed down
 // as a JSON aggregate, which would tie the store to one SQL dialect. Only the
-// metadata column is read — a short JSON header, never the document content.
+// metadata column is read — a short JSON header, never the document content,
+// which on SQLite takes an index (see indexMetadata).
 func (s *Store) countLanguages(ctx context.Context, ids []model.CollectionID) (map[string]int64, error) {
 	// The document id comes along so a document belonging to several of the
 	// listed collections — which the join yields once per collection — is only
@@ -298,22 +320,7 @@ func (s *Store) countLanguages(ctx context.Context, ids []model.CollectionID) (m
 	var rows []row
 
 	err := s.withRetry(ctx, false, func(ctx context.Context, db *gorm.DB) error {
-		query := db.Model(&Document{}).
-			Select("documents.id, documents.metadata").
-			Where("documents.metadata IS NOT NULL")
-
-		if len(ids) > 0 {
-			collectionIDs := make([]string, 0, len(ids))
-			for _, id := range ids {
-				collectionIDs = append(collectionIDs, string(id))
-			}
-
-			query = query.
-				Joins("JOIN documents_collections ON documents_collections.document_id = documents.id").
-				Where("documents_collections.collection_id IN ?", collectionIDs)
-		}
-
-		return query.Scan(&rows).Error
+		return metadataQuery(db, ids).Scan(&rows).Error
 	}, sqlite3.LOCKED, sqlite3.BUSY)
 	if err != nil {
 		return nil, errors.WithStack(err)

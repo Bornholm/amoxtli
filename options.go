@@ -131,11 +131,11 @@ type options struct {
 func defaultOptions() *options {
 	return &options{
 		maxWordsPerSection: 250,
-		// 8000 words map to roughly 14k tokens at the ~1.8 tokens/word measured
-		// on mixed French prose and source code, leaving comfortable headroom
-		// below the common 32k-token context limit of chat endpoints once the
-		// system prompt, JSON schema and completion are accounted for (the
-		// previous 12000-word default flirted with 22k tokens). It also bounds
+		// 8000 words gave prompts of 14k to 24k tokens depending on the corpus
+		// (1.8 to 3 tokens per word, tables, code and section identifiers
+		// weighing more than prose), which stays below the common 32k-token
+		// context limit of chat endpoints once the system prompt, JSON schema
+		// and completion are accounted for. It also bounds
 		// the cost of every LLM retrieval stage (judge, reranker, evidence
 		// evaluator), which is billed per search.
 		maxTotalWords:    8000,

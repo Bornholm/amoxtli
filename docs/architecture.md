@@ -393,7 +393,8 @@ Chaque étage LLM optionnel ajoute un appel réseau (latence et facturation) à
 | Recherche itérative (`--deep`, décomposition + N sous-requêtes + reformulation) | 4 et plus | 1 + N |
 
 Le prompt du Judge / reranker / évaluateur est borné par `WithMaxTotalWords`
-(défaut 8000 mots, ≈ 14k tokens) et par section via
+(défaut 8000 mots, soit 14k à 24k tokens selon le corpus : les tableaux, le code
+et les identifiants de section pèsent plus que la prose) et par section via
 `WithMaxWordsPerSectionInPrompt` (défaut 200 mots) — c'est le poste de coût
 dominant d'une recherche avec chat configuré. Trois leviers l'amortissent :
 
