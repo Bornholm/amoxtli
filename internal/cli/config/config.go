@@ -401,9 +401,9 @@ type RetrievalConfig struct {
 	// MaxTotalWords bounds the prompt size (in words) of the LLM retrieval
 	// stages (reranker, judge, evidence evaluator). Keep it low enough that the
 	// resulting prompt fits your chat endpoint's context window: words are only
-	// a coarse proxy for tokens (~1.8 tokens/word on mixed prose and code), so
-	// 18000 words already overflow a 32k-token limit. Zero defers to the
-	// library default (8000).
+	// a coarse proxy for tokens (1.8 to 3 tokens per word, tables, code and
+	// section identifiers weighing the most), so 11000 words may already
+	// overflow a 32k-token limit. Zero defers to the library default (8000).
 	MaxTotalWords int `yaml:"max_total_words"`
 	// MaxSectionWords bounds how many words of each retrieved section are
 	// included in those prompts, on top of MaxTotalWords. Relevance is almost
